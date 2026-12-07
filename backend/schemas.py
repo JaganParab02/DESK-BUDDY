@@ -1,61 +1,62 @@
-"""
-schemas.py — Pydantic Models for Data Validation
+"""Shared API and AI command schemas; unknown fields are rejected."""
+from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, TypeAdapter, field_validator
 
-Defines the structure and validation rules for incoming API requests
-and outgoing API responses.
-"""
+NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+DeviceId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
-from pydantic import BaseModel, EmailStr, Field, model_validator
-from typing import Optional
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-# ──────────────────────────────────────────────
-# User Authentication Schemas
-# ──────────────────────────────────────────────
-class UserCreate(BaseModel):
-    username: str = Field(..., example="john_doe")
-    email: EmailStr = Field(..., example="john@example.com")
-    password: str = Field(..., min_length=6, example="secret123")
+class UserCreate(StrictModel):
+    username: NonEmpty
+    email: EmailStr
+    password: Annotated[str, StringConstraints(min_length=10, max_length=72)]
 
-class TokenResponse(BaseModel):
+    @field_validator("password")
+    @classmethod
+    def password_byte_limit(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes")
+        return value
+
+class TokenResponse(StrictModel):
     access_token: str
     token_type: str = "bearer"
 
-# ──────────────────────────────────────────────
-# Device Management Schemas
-# ──────────────────────────────────────────────
-class DeviceRegisterRequest(BaseModel):
-    device_name: str = Field(..., example="My Work Laptop")
+class DeviceRegisterRequest(StrictModel):
+    device_name: NonEmpty
 
-class DeviceRegisterResponse(BaseModel):
+class DeviceRegisterResponse(StrictModel):
     device_id: str
     device_token: str
 
-# ──────────────────────────────────────────────
-# Command Execution Schemas
-# ──────────────────────────────────────────────
-class CommandRequest(BaseModel):
-    """
-    Represents the internal command sent to the Desktop Agent.
-    """
-    action: str = Field(..., description="The action to perform")
-    application: Optional[str] = Field(default=None, description="App to open")
-    query: Optional[str] = Field(default=None, description="Search query")
+class OpenApp(StrictModel):
+    action: Literal["open_app"]
+    application: Literal["chrome", "vscode", "notepad", "explorer"]
 
-    @model_validator(mode='after')
-    def check_required_fields(self) -> 'CommandRequest':
-        if self.action == 'open_app' and not self.application:
-            raise ValueError("The 'application' field is required when action is 'open_app'")
-        if self.action == 'search_file' and not self.query:
-            raise ValueError("The 'query' field is required when action is 'search_file'")
-            
-        allowed_actions = ["open_app", "get_system_status", "take_screenshot", "search_file"]
-        if self.action not in allowed_actions:
-            raise ValueError(f"Invalid action: {self.action}. Allowed actions: {allowed_actions}")
-        return self
+class SearchFile(StrictModel):
+    action: Literal["search_file"]
+    query: NonEmpty
 
-class APICommandRequest(BaseModel):
-    """
-    Represents a payload sent to the POST /command API.
-    """
-    device_id: str = Field(..., description="The ID of the target Desktop Agent")
-    command: CommandRequest = Field(..., description="The command to execute")
+class SystemStatus(StrictModel):
+    action: Literal["get_system_status"]
+
+class Screenshot(StrictModel):
+    action: Literal["take_screenshot"]
+
+CommandRequest = Annotated[OpenApp | SearchFile | SystemStatus | Screenshot, Field(discriminator="action")]
+COMMAND_ADAPTER = TypeAdapter(CommandRequest)
+
+class APICommandRequest(StrictModel):
+    device_id: DeviceId
+    command: CommandRequest
+
+class WorkflowPlan(StrictModel):
+    steps: Annotated[list[CommandRequest], Field(min_length=1, max_length=5)]
+
+class NaturalLanguageRequest(StrictModel):
+    device_id: DeviceId
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    # The caller explicitly authorizes the plan; sensitive actions still need local consent.
+    continue_on_error: bool = False

@@ -1,113 +1,51 @@
-"""
-main.py — Desktop Agent Entry Point
-
-Accepts JSON commands from the terminal or connects to a remote 
-WebSocket server to receive commands.
-
-Usage:
-    Interactive mode (Local testing):
-        python main.py
-
-    Single-shot mode:
-        python main.py '{"action": "get_system_status"}'
-        
-    Server mode (WebSocket Client):
-        python main.py --server [DEVICE_ID] [DEVICE_TOKEN]
-"""
-
-import sys
+"""Local JSON testing and visible, consent-based remote agent mode."""
+import argparse
+import getpass
 import json
 import logging
-
+import sys
 from command_handler import handle_command
 from websocket_client import start_websocket_client
 
-# ──────────────────────────────────────────────
-# Logging Configuration
-# ──────────────────────────────────────────────
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)-8s | %(name)-20s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
+logging.basicConfig(level=logging.WARNING, format="%(asctime)s | %(levelname)s | %(message)s")
 
-logger = logging.getLogger("DesktopAgent")
-
-BANNER = """
-╔══════════════════════════════════════════════════╗
-║         🖥️  DeskBuddy — Desktop Agent v3.0.0     ║
-║                                                  ║
-║  Supported Actions:                              ║
-║    • open_app          (chrome/vscode/notepad/   ║
-║                         explorer)                ║
-║    • get_system_status                           ║
-║    • take_screenshot                             ║
-║    • search_file       (query required)          ║
-║                                                  ║
-║  Type 'exit' or 'quit' to stop.                  ║
-╚══════════════════════════════════════════════════╝
-"""
-
-def process_input(raw_input: str) -> dict | None:
+def process_input(raw_input: str) -> dict:
     try:
-        command = json.loads(raw_input)
-    except json.JSONDecodeError as e:
-        error_msg = f"Invalid JSON input: {e}"
-        logger.error(error_msg)
-        return {"status": "error", "message": error_msg}
+        return handle_command(json.loads(raw_input))
+    except (ValueError, TypeError):
+        return {"status": "error", "message": "Invalid JSON command"}
+    except Exception:
+        return {"status": "error", "message": "Local command failed"}
 
-    return handle_command(command)
-
-def run_interactive() -> None:
-    print(BANNER)
-    while True:
-        try:
-            print("\n" + "─" * 50)
-            raw = input("📌 Enter JSON command: ").strip()
-
-            if raw.lower() in ("exit", "quit", "q"):
-                print("\n👋 Desktop Agent shutting down. Goodbye!")
+def run_interactive():
+    print("DeskBuddy local JSON mode. Enter 'quit' to exit.")
+    try:
+        while True:
+            raw = input("Command: ").strip()
+            if raw.lower() in {"exit", "quit", "q"}:
                 break
-            if not raw:
-                print("⚠️  Empty input. Please enter a valid JSON command.")
-                continue
+            print(json.dumps(process_input(raw), indent=2))
+    except (EOFError, KeyboardInterrupt):
+        print("\nExiting.")
 
-            result = process_input(raw)
-            print("\n📤 Response:")
-            print(json.dumps(result, indent=4))
-
-        except KeyboardInterrupt:
-            print("\n\n👋 Interrupted. Desktop Agent shutting down.")
-            break
-        except Exception as e:
-            logger.error(f"Unexpected error: {e}", exc_info=True)
-            print(f"\n❌ Unexpected error: {e}")
-
-def run_single(command_str: str) -> None:
-    result = process_input(command_str)
-    print(json.dumps(result, indent=4))
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server", metavar="DEVICE_ID", help="Connect and approve remote requests locally")
+    parser.add_argument("command", nargs="?", help="Local JSON command")
+    args = parser.parse_args()
+    if args.server:
+        if args.command:
+            parser.error("Do not pass device tokens on the command line; enter the token when prompted.")
+        if not sys.stdin.isatty():
+            parser.error("A local interactive terminal is required for approval.")
+        token = getpass.getpass("Device token: ")
+        if not token:
+            parser.error("Device token is required")
+        start_websocket_client(args.server, token)
+    elif args.command:
+        print(json.dumps(process_input(args.command), indent=2))
+    else:
+        run_interactive()
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    
-    if args and args[0] == "--server":
-        # WebSocket Server Mode
-        if len(args) < 3:
-            print("❌ Error: Missing credentials.")
-            print("Usage: python main.py --server [DEVICE_ID] [DEVICE_TOKEN]")
-            sys.exit(1)
-            
-        device_id = args[1]
-        device_token = args[2]
-        
-        logger.info(f"Starting Desktop Agent in SECURE SERVER mode with Device ID: {device_id}")
-        start_websocket_client(device_id, device_token)
-    elif args:
-        # Single-shot mode
-        command_string = " ".join(args)
-        logger.info(f"Running in single-shot mode")
-        run_single(command_string)
-    else:
-        # Interactive mode
-        logger.info("Starting Desktop Agent in interactive mode")
-        run_interactive()
+    main()

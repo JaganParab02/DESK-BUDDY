@@ -1,36 +1,23 @@
-"""
-database.py — Database Setup
-
-Configures the SQLAlchemy engine for SQLite.
-Creates a sessionmaker and a base declarative class.
-Provides a dependency `get_db` for FastAPI routes.
-"""
-
-from sqlalchemy import create_engine
+"""Stable SQLite path; sessions are short-lived and foreign keys are enforced."""
+import os
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
+from config import BASE_DIR
 
-# SQLite database file URL
-SQLALCHEMY_DATABASE_URL = "sqlite:///./sqlite.db"
+SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'sqlite.db'}")
+engine = create_engine(SQLALCHEMY_DATABASE_URL,
+    connect_args={"check_same_thread": False, "timeout": 5} if SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {})
 
-# Create the database engine
-# connect_args={"check_same_thread": False} is required for SQLite in FastAPI
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
-)
+if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(connection, _record):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
-# Create a configured "Session" class
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-# Create a declarative base class for our models
 Base = declarative_base()
 
 def get_db():
-    """
-    Dependency to yield a database session.
-    Ensures the session is closed after the request is finished.
-    """
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         yield db
-    finally:
-        db.close()

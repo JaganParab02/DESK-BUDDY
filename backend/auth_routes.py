@@ -1,13 +1,9 @@
-"""
-auth_routes.py — User Authentication Routes
-
-Provides endpoints for User Registration and Login.
-"""
-
+"""Authentication without logging passwords, emails, or raw request payloads."""
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from database import get_db
 from models import User
 from schemas import UserCreate, TokenResponse
@@ -16,47 +12,25 @@ from logger import api_logger
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-@router.post("/register", response_model=dict, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=dict, status_code=201)
 def register_user(user: UserCreate, db: Session = Depends(get_db)):
-    """Registers a new user."""
-    # Check if user already exists
-    if db.query(User).filter(User.email == user.email).first():
-        raise HTTPException(status_code=400, detail="Email already registered")
-    if db.query(User).filter(User.username == user.username).first():
-        raise HTTPException(status_code=400, detail="Username already taken")
-
-    # Create new user
-    hashed_pwd = get_password_hash(user.password)
-    new_user = User(username=user.username, email=user.email, hashed_password=hashed_pwd)
-    
+    if db.query(User).filter(or_(User.email == user.email, User.username == user.username)).first():
+        raise HTTPException(status_code=409, detail="Username or email already registered")
+    new_user = User(username=user.username, email=user.email, hashed_password=get_password_hash(user.password))
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Username or email already registered") from exc
     db.refresh(new_user)
-    
-    api_logger.info(f"New user registered: {user.email}")
+    api_logger.info("User registered: %s", new_user.id)
     return {"message": "User created successfully", "user_id": new_user.id}
 
 @router.post("/login", response_model=TokenResponse)
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    """
-    Authenticates a user and returns a JWT.
-    Compatible with Swagger UI's 'Authorize' button.
-    """
-    # Find user by email or username (Swagger UI passes input as 'username')
-    user = db.query(User).filter(
-        or_(User.email == form_data.username, User.username == form_data.username)
-    ).first()
-    
+    user = db.query(User).filter(or_(User.email == form_data.username, User.username == form_data.username)).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
-        api_logger.warning(f"Failed login attempt for: {form_data.username}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # Generate JWT
-    access_token = create_access_token(data={"sub": user.email})
-    api_logger.info(f"User logged in: {user.email}")
-    
-    return {"access_token": access_token, "token_type": "bearer"}
+        api_logger.warning("Authentication failed")
+        raise HTTPException(status_code=401, detail="Incorrect credentials", headers={"WWW-Authenticate": "Bearer"})
+    return {"access_token": create_access_token({"sub": user.email}), "token_type": "bearer"}

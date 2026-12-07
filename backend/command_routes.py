@@ -1,111 +1,96 @@
-"""
-command_routes.py — Command Execution & WebSocket Routes
-
-Provides the POST /command endpoint (protected by JWT) and 
-the WebSocket endpoint for agents (protected by device_token).
-"""
-
+"""Authenticated REST commands and outbound desktop-agent WebSocket sessions."""
+import asyncio
 import json
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status, Request
-from sqlalchemy.orm import Session
-from database import get_db, SessionLocal
-from models import User, Device, CommandLog
-from schemas import APICommandRequest
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from models import User
 from dependencies import get_current_user
+from schemas import APICommandRequest, NaturalLanguageRequest
 from websocket_manager import manager
+from command_service import owns_device, authenticate_device, update_presence, execute_logged_step
+from workflow_service import execute_workflow
+from inference_service import inference, InferenceBusy, InferenceTimeout
+from ai.exceptions import AIEngineError
 from logger import api_logger
 
 router = APIRouter(tags=["Commands & WebSockets"])
 
 @router.websocket("/ws/agent/{device_id}")
-async def websocket_endpoint(websocket: WebSocket, device_id: str, token: str):
-    """
-    WebSocket connection for the Desktop Agent.
-    Requires a valid device_token passed as a query parameter (?token=...).
-    """
-    # Open a local DB session for this scope
-    db = SessionLocal()
+async def websocket_endpoint(websocket: WebSocket, device_id: str):
+    header = websocket.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token or len(token) > 256:
+        await websocket.close(code=1008)
+        return
+    if not await asyncio.to_thread(authenticate_device, device_id, token):
+        await websocket.close(code=1008)
+        return
+    if not await manager.connect(websocket, device_id):
+        return
     try:
-        # Verify device and token
-        device = db.query(Device).filter(Device.device_id == device_id).first()
-        if not device or device.device_token != token:
-            api_logger.warning(f"Unauthorized WebSocket connection attempt for device {device_id}")
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
-
-        # Mark as online
-        device.status = "online"
-        db.commit()
-        
-        await manager.connect(websocket, device_id)
-        
+        await asyncio.to_thread(update_presence, device_id, "online")
         while True:
-            data = await websocket.receive_json()
-            api_logger.info(f"Received response from {device_id}: {data}")
-            manager.receive_response(data)
-            
+            raw = await asyncio.wait_for(websocket.receive_text(), timeout=75)
+            if len(raw) > 262144:
+                await websocket.close(code=1009)
+                break
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                await websocket.close(code=1008)
+                break
+            if data.get("type") == "heartbeat":
+                await asyncio.to_thread(update_presence, device_id, "online")
+            elif manager.receive_response(device_id, websocket, data):
+                await asyncio.to_thread(update_presence, device_id, "online")
     except WebSocketDisconnect:
-        manager.disconnect(device_id)
-        # Mark as offline
-        if device:
-            device.status = "offline"
-            db.commit()
-    except Exception as e:
-        api_logger.error(f"WebSocket error for {device_id}: {e}")
-        manager.disconnect(device_id)
-        if device:
-            device.status = "offline"
-            db.commit()
+        pass
+    except asyncio.TimeoutError:
+        await websocket.close(code=1001)
+    except Exception:
+        api_logger.warning("Agent connection ended: %s", device_id)
+        try:
+            await websocket.close(code=1011)
+        except Exception:
+            pass
     finally:
-        db.close()
+        # Resolve waiting requests immediately and prevent a new connection from
+        # racing the old session's persisted presence update.
+        if manager.disconnect(device_id, websocket, reserve=True):
+            try:
+                await asyncio.to_thread(update_presence, device_id, "offline")
+            except Exception:
+                api_logger.warning("Unable to update device presence: %s", device_id)
+            finally:
+                manager.release_closed_session(device_id)
 
+async def authorize(user_id: int, device_id: str):
+    if not await asyncio.to_thread(owns_device, user_id, device_id):
+        raise HTTPException(status_code=403, detail="Device not found or not owned by user")
+    if device_id not in manager.active_connections:
+        raise HTTPException(status_code=409, detail="Device is offline")
 
 @router.post("/command")
-async def execute_command(
-    payload: APICommandRequest, 
-    request: Request,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Sends a command to the specified device.
-    Verifies ownership and device online status before sending.
-    """
-    device_id = payload.device_id
-    
-    # 1. Verify device belongs to user
-    device = db.query(Device).filter(Device.device_id == device_id, Device.user_id == current_user.id).first()
-    if not device:
-        raise HTTPException(status_code=403, detail="Device not found or not owned by user")
-        
-    # 2. Check if device is currently connected
-    if device_id not in manager.active_connections:
-        raise HTTPException(status_code=400, detail=f"Device {device_id} is currently offline")
-        
-    cmd_dict = payload.command.model_dump(exclude_unset=True)
-    api_logger.info(f"User {current_user.email} sending command to {device_id}: {cmd_dict}")
-    
-    # 3. Create initial CommandLog entry
-    log_entry = CommandLog(
-        user_id=current_user.id,
-        device_id=device_id,
-        command_data=json.dumps(cmd_dict),
-        status="pending"
-    )
-    db.add(log_entry)
-    db.commit()
-    db.refresh(log_entry)
-    
-    # 4. Send command via WebSocket and wait
-    response = await manager.send_command_and_wait(device_id, cmd_dict, timeout=30)
-    
-    # Clean up request_id before returning to user
-    if "request_id" in response:
-        del response["request_id"]
-        
-    # 5. Update CommandLog with results
-    log_entry.response_data = json.dumps(response)
-    log_entry.status = response.get("status", "unknown")
-    db.commit()
-    
-    return response
+async def execute_command(payload: APICommandRequest, current_user: User = Depends(get_current_user)):
+    user_id = current_user.id
+    await authorize(user_id, payload.device_id)
+    return await execute_logged_step(user_id, payload.device_id, payload.command.model_dump())
+
+@router.post("/command/natural")
+async def execute_natural_command(payload: NaturalLanguageRequest, current_user: User = Depends(get_current_user)):
+    user_id = current_user.id
+    await authorize(user_id, payload.device_id)
+    try:
+        plan = await inference.plan(payload.text)
+    except InferenceBusy:
+        raise HTTPException(status_code=503, detail="AI engine busy")
+    except InferenceTimeout:
+        raise HTTPException(status_code=504, detail="AI planning timed out")
+    except AIEngineError:
+        raise HTTPException(status_code=422, detail="AI could not produce a valid plan")
+    except Exception:
+        api_logger.warning("AI planning failed")
+        raise HTTPException(status_code=502, detail="AI provider unavailable")
+    # Recheck authorization/connection after inference; it may have taken time.
+    await authorize(user_id, payload.device_id)
+    async def execute_step(command):
+        return await execute_logged_step(user_id, payload.device_id, command)
+    return await execute_workflow(plan, execute_step, payload.continue_on_error)

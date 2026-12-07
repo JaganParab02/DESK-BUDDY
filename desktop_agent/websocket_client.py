@@ -1,73 +1,89 @@
-"""
-websocket_client.py — Desktop Agent WebSocket Client
-
-Connects to the FastAPI backend, listens for incoming commands,
-executes them using the command_handler, and sends responses back.
-Requires device_id and device_token for authentication.
-"""
-
+"""Visible, locally authorized desktop sessions. No unattended remote execution."""
 import asyncio
 import json
 import logging
-import websockets
-
+import time
+from websockets.asyncio.client import connect
 from command_handler import handle_command
+from protocol import validate_remote_command, server_uri
 
 logger = logging.getLogger(__name__)
 
-# Target backend URL
-BACKEND_WS_URL = "ws://localhost:8000/ws/agent/"
+def local_approval(command: dict) -> bool:
+    # JSON encoding escapes control characters so arbitrary input cannot rewrite the terminal prompt.
+    print("\nDeskBuddy request:", json.dumps(command, ensure_ascii=True), flush=True)
+    try:
+        return input("Allow this action on this computer? [y/N]: ").strip().lower() == "y"
+    except (EOFError, OSError):
+        return False
+
+
+async def _heartbeat(websocket):
+    while True:
+        await websocket.send(json.dumps({"type": "heartbeat"}))
+        await asyncio.sleep(20)
+
+
+async def _respond(websocket, envelope):
+    request_id = envelope.get("request_id") if isinstance(envelope, dict) else None
+    if not isinstance(request_id, str):
+        return
+    try:
+        command = validate_remote_command(envelope)
+    except ValueError:
+        response = {"status": "denied", "message": "Invalid or expired request"}
+    else:
+        # Local consent is intentionally required on every remote operation.
+        approved = await asyncio.to_thread(local_approval, command)
+        if not approved:
+            response = {"status": "denied", "message": "Local user did not approve the request"}
+        elif time.time() >= envelope["expires_at"]:
+            response = {"status": "timeout", "message": "Request expired before local approval"}
+        else:
+            try:
+                response = await asyncio.to_thread(handle_command, command)
+            except Exception:
+                response = {"status": "error", "message": "Local operation failed"}
+    response["request_id"] = request_id
+    # Keep local logs free of command results. Bound oversized payloads before transmission.
+    data = json.dumps(response)
+    if len(data.encode("utf-8")) > 250000:
+        data = json.dumps({"request_id": request_id, "status": "error", "message": "Result exceeds response size limit"})
+    await websocket.send(data)
+
 
 async def listen_for_commands(device_id: str, device_token: str):
-    """
-    Main loop: connects to the backend securely and listens for commands indefinitely.
-    """
-    uri = f"{BACKEND_WS_URL}{device_id}?token={device_token}"
-    
+    uri = server_uri(device_id)
+    delay = 1
+    print("DeskBuddy is running visibly. Remote actions require local approval. Ctrl+C to disconnect.")
     while True:
         try:
-            logger.info(f"Connecting to server securely...")
-            print(f"Connecting to server securely...")
-            
-            async with websockets.connect(uri) as websocket:
-                logger.info("Connected to server.")
-                print("Connected to server.\nWaiting for commands...")
-                
-                while True:
-                    # Wait for a JSON message from the server
-                    message = await websocket.recv()
-                    command_dict = json.loads(message)
-                    
-                    logger.info(f"Received command: {command_dict}")
-                    
-                    request_id = command_dict.get("request_id")
-                    
-                    try:
-                        response = handle_command(command_dict)
-                    except Exception as e:
-                        logger.error(f"Error executing command: {e}")
-                        response = {"status": "error", "message": str(e)}
-                        
-                    if request_id:
-                        response["request_id"] = request_id
-                        
-                    logger.info(f"Sending response: {response}")
-                    await websocket.send(json.dumps(response))
-                    
-        except websockets.exceptions.ConnectionClosed:
-            logger.warning("Connection closed by server. Reconnecting in 5 seconds...")
-            print("Connection closed. Reconnecting in 5 seconds...")
-            await asyncio.sleep(5)
-        except Exception as e:
-            logger.error(f"WebSocket error: {e}. Reconnecting in 5 seconds...")
-            print(f"Connection error: {e}. Reconnecting in 5 seconds...")
-            await asyncio.sleep(5)
+            async with connect(uri, additional_headers={"Authorization": f"Bearer {device_token}"},
+                               max_size=262144, max_queue=8, open_timeout=10,
+                               ping_interval=20, ping_timeout=20) as websocket:
+                delay = 1
+                print("Connected to DeskBuddy.", flush=True)
+                heartbeat = asyncio.create_task(_heartbeat(websocket))
+                try:
+                    async for message in websocket:
+                        try:
+                            envelope = json.loads(message)
+                        except (ValueError, TypeError):
+                            continue
+                        await _respond(websocket, envelope)
+                finally:
+                    heartbeat.cancel()
+                    await asyncio.gather(heartbeat, return_exceptions=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Connection interrupted (%s); reconnecting in %ss", type(exc).__name__, delay)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 30)
+
 
 def start_websocket_client(device_id: str, device_token: str):
-    """
-    Entry point to start the asyncio event loop for the WebSocket client.
-    """
     try:
         asyncio.run(listen_for_commands(device_id, device_token))
     except KeyboardInterrupt:
-        print("\n\n👋 Desktop Agent shutting down. Goodbye!")
+        print("\nDesktop agent disconnected.")
