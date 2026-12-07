@@ -1,53 +1,21 @@
-"""
-groq_provider.py — Groq Cloud Provider
-
-Implements the BaseLLMProvider using the official 'groq' Python SDK.
-Requires GROQ_API_KEY to be set in the environment or passed during init.
-"""
-
-import time
-import logging
+"""Groq adapter with bounded network calls and redacted failures."""
 import os
 from groq import Groq
-
 from .base_provider import BaseLLMProvider
 from ..exceptions import ProviderConnectionError
 
-logger = logging.getLogger(__name__)
-
 class GroqProvider(BaseLLMProvider):
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key=None):
         key = api_key or os.getenv("GROQ_API_KEY")
         if not key:
-            raise ValueError("GROQ_API_KEY is not set.")
-        self.client = Groq(api_key=key)
+            raise ValueError("GROQ_API_KEY is not set")
+        self.client = Groq(api_key=key, timeout=12.0, max_retries=0)
 
-    def generate(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        model: str,
-        temperature: float = 0.2
-    ) -> str:
-        start_time = time.time()
-        logger.info(f"[GroqProvider] Generating with model '{model}'...")
-        
+    def generate(self, system_prompt, user_prompt, model, temperature=0.2):
         try:
-            completion = self.client.chat.completions.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=temperature
-            )
-            
-            execution_time = time.time() - start_time
-            logger.info(f"[GroqProvider] Generation complete in {execution_time:.2f}s")
-            
-            return completion.choices[0].message.content
-            
-        except Exception as e:
-            execution_time = time.time() - start_time
-            logger.error(f"[GroqProvider] API error after {execution_time:.2f}s: {e}")
-            raise ProviderConnectionError(f"Groq API error: {e}")
+            response = self.client.chat.completions.create(model=model, messages=[
+                {"role":"system", "content":system_prompt},
+                {"role":"user", "content":user_prompt}], temperature=temperature)
+            return response.choices[0].message.content
+        except Exception:
+            raise ProviderConnectionError("Groq request failed") from None
