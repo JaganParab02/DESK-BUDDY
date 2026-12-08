@@ -12,6 +12,7 @@ class User(Base):
     username = Column(String, unique=True, index=True, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
     hashed_password = Column(String, nullable=False)
+    token_version = Column(String, nullable=False, server_default="")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Relationships
@@ -29,6 +30,7 @@ class Device(Base):
     device_token = Column(String, nullable=False)
     status = Column(String, default="offline")
     last_seen = Column(DateTime, default=datetime.utcnow)
+    revoked_at = Column(DateTime)
 
     # Relationships
     owner = relationship("User", back_populates="devices")

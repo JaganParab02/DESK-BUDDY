@@ -4,6 +4,7 @@ import json
 import logging
 import time
 from websockets.asyncio.client import connect
+from websockets.protocol import State
 from command_handler import handle_command
 from protocol import validate_remote_command, server_uri
 
@@ -35,6 +36,8 @@ async def _respond(websocket, envelope):
     else:
         # Local consent is intentionally required on every remote operation.
         approved = await asyncio.to_thread(local_approval, command)
+        if websocket.state is not State.OPEN:
+            return
         if not approved:
             response = {"status": "denied", "message": "Local user did not approve the request"}
         elif time.time() >= envelope["expires_at"]:

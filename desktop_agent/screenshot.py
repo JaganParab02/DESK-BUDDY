@@ -24,7 +24,7 @@ def _ensure_screenshot_dir() -> None:
     """Create the screenshots directory if it does not already exist."""
     if not os.path.exists(SCREENSHOT_DIR):
         os.makedirs(SCREENSHOT_DIR)
-        logger.info(f"Created screenshots directory: {SCREENSHOT_DIR}")
+        logger.info("Created screenshots directory")
 
 
 def _generate_filename() -> str:
@@ -64,7 +64,7 @@ def take_screenshot() -> dict:
         screenshot.save(file_path)
 
         success_msg = f"Screenshot saved as {filename}"
-        logger.info(f"{success_msg} → {file_path}")
+        logger.info("Screenshot saved")
 
         return {
             "status": "success",
@@ -72,7 +72,7 @@ def take_screenshot() -> dict:
             "file_path": file_path,
         }
 
-    except Exception as e:
-        error_msg = f"Failed to take screenshot: {e}"
-        logger.error(error_msg, exc_info=True)
+    except Exception:
+        error_msg = "Failed to take screenshot"
+        logger.error(error_msg)
         return {"status": "error", "message": error_msg}

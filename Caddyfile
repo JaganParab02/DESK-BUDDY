@@ -1,0 +1,23 @@
+{
+	admin off
+	log default {
+		exclude http.log.access http.log.error
+	}
+	servers {
+		protocols h1 h2
+		max_header_size 16384
+		timeouts {
+			read_header 5s
+			read_body 20s
+			idle 30s
+		}
+	}
+}
+
+{$DESKBUDDY_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 1048576
+	}
+	reverse_proxy 127.0.0.1:8000
+}

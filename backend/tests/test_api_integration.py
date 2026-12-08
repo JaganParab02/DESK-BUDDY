@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture(scope="module")
 def api(tmp_path_factory):
-    pytest.importorskip("jose")
+    pytest.importorskip("jwt")
     pytest.importorskip("passlib")
     pytest.importorskip("sqlalchemy")
     from pytest import MonkeyPatch
@@ -14,6 +14,11 @@ def api(tmp_path_factory):
     patch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
     patch.setenv("JWT_SECRET_KEY", "test-only-not-a-production-secret-1234567890")
     from main import app
+    import protection
+    from dataclasses import replace
+    patch.setattr(protection, "settings", replace(protection.settings, auth_rate=120))
+    patch.setattr(protection, "ip_limiter", protection.RateLimiter(256))
+    patch.setattr(protection, "identity_limiter", protection.RateLimiter(256))
     from inference_service import inference
     from schemas import WorkflowPlan
     async def fake_plan(text):

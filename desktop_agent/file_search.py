@@ -63,12 +63,12 @@ def search_files(query: str) -> dict:
     query_lower = query.strip().lower()
     matched_files = []
 
-    logger.info(f"Searching for '{query}' in: {', '.join(SEARCH_DIRECTORIES)}")
+    logger.info("File search started")
 
     for directory in SEARCH_DIRECTORIES:
         # Skip directories that don't exist on this system
         if not os.path.exists(directory):
-            logger.warning(f"Directory not found, skipping: {directory}")
+            logger.warning("Search directory unavailable")
             continue
 
         try:
@@ -81,18 +81,14 @@ def search_files(query: str) -> dict:
                             "full_path": full_path,
                         })
         except PermissionError:
-            logger.warning(f"Permission denied for directory: {directory}")
+            logger.warning("Search directory access denied")
             continue
-        except Exception as e:
-            logger.error(f"Error searching in {directory}: {e}", exc_info=True)
+        except Exception:
+            logger.error("File search failed in a directory")
             continue
 
     results_count = len(matched_files)
 
-    if results_count > 0:
-        logger.info(f"Found {results_count} file(s) matching '{query}'")
-    else:
-        logger.info(f"No files found matching '{query}'")
 
     return {
         "status": "success",

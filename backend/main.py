@@ -1,27 +1,37 @@
 """DeskBuddy single-process API entry point."""
-from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from fastapi.exceptions import RequestValidationError
-from fastapi.staticfiles import StaticFiles
-from fastapi.openapi.docs import get_swagger_ui_html
-from config import BASE_DIR
 import asyncio
-from database import engine, SessionLocal
-from migrations import migrate
-from workflow_store import recover
-from workflow_routes import router as history_router
-from models import Device, CommandLog
-from device_credentials import PREFIX, hash_device_token
-from logger import api_logger
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from auth_routes import router as auth_router
-from device_routes import router as device_router
 from command_routes import router as command_router
+from config import BASE_DIR, settings
+from database import SessionLocal, engine
+from dependencies import get_current_user
+from device_credentials import PREFIX, hash_device_token
+from device_routes import router as device_router
+from logger import event
+from migrations import SCHEMA_VERSION, migrate
+from models import CommandLog, Device
+from protection import RequestProtection, snapshot
+from websocket_manager import manager
+from workflow_routes import router as history_router
+from workflow_store import recover
+
 
 def startup():
     migrate(engine)
     recover()
-    # One-time, backwards-compatible credential migration. Existing agent tokens remain valid.
+    # Preserve credentials enrolled before device tokens were stored as digests.
     with SessionLocal() as db:
         for device in db.query(Device).all():
             if not device.device_token.startswith(PREFIX):
@@ -33,40 +43,86 @@ def startup():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await asyncio.to_thread(startup)
-    yield
+    app.state.ready = False
+    manager.reset_locks()
+    try:
+        await asyncio.to_thread(startup)
+    except Exception:
+        event("startup_failed", level=logging.ERROR)
+        raise RuntimeError("Database startup failed") from None
+    app.state.ready = True
+    event("startup_complete", schema_version=SCHEMA_VERSION)
+    try:
+        yield
+    finally:
+        app.state.ready = False
+        await asyncio.to_thread(engine.dispose)
+        event("shutdown_complete")
+
 
 static_dir = BASE_DIR / "static"
-local_docs = all((static_dir / f).is_file() for f in ("swagger-ui-bundle.js", "swagger-ui.css"))
-app = FastAPI(title="DeskBuddy API", version="2.2.0", lifespan=lifespan,
-              docs_url=None if local_docs else "/docs")
-if local_docs:
-    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+local_docs = all((static_dir / name).is_file() for name in ("swagger-ui-bundle.js", "swagger-ui.css"))
+app = FastAPI(title="DeskBuddy API", version="2.3.0", lifespan=lifespan, debug=False,
+              docs_url=None if local_docs or settings.production else "/docs",
+              redoc_url=None if settings.production else "/redoc",
+              openapi_url=None if settings.production else "/openapi.json")
+if local_docs and not settings.production:
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
     @app.get("/docs", include_in_schema=False)
     async def custom_docs():
         return get_swagger_ui_html(openapi_url=app.openapi_url, title=app.title,
-                                   swagger_js_url="/static/swagger-ui-bundle.js", swagger_css_url="/static/swagger-ui.css")
+                                   swagger_js_url="/static/swagger-ui-bundle.js",
+                                   swagger_css_url="/static/swagger-ui.css")
+
 
 app.include_router(auth_router)
 app.include_router(device_router)
 app.include_router(command_router)
 app.include_router(history_router)
 
+if settings.origins:
+    app.add_middleware(CORSMiddleware, allow_origins=list(settings.origins),
+                       allow_methods=["GET", "POST", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+                       expose_headers=["X-Request-ID", "X-Workflow-ID", "Retry-After"])
+if settings.hosts:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.hosts), www_redirect=False)
+app.add_middleware(RequestProtection)
+
+
 @app.get("/health")
+@app.get("/health/live")
 def health():
     return {"status": "ok"}
 
+
+@app.get("/health/ready")
+def readiness():
+    if getattr(app.state, "ready", False):
+        try:
+            with engine.connect() as connection:
+                version = connection.scalar(text("SELECT MAX(version) FROM deskbuddy_migrations"))
+            if version == SCHEMA_VERSION:
+                return {"status": "ready"}
+        except Exception:
+            event("readiness_failed", level=logging.WARNING)
+    return JSONResponse({"status": "unavailable"}, status_code=503)
+
+
+@app.get("/ops/metrics", dependencies=[Depends(get_current_user)])
+async def operational_metrics():
+    return {**snapshot(), "active_device_connections": len(manager.active_connections)}
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError):
-    # Pydantic errors can contain secret request inputs and non-serializable exceptions.
-    details = [{"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()]
-    return JSONResponse(status_code=422, content={"status": "error", "message": "Invalid request payload", "details": details})
+    # Input, extra-field names and validation context can contain private values.
+    details = [{"type": error["type"]} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"status": "error", "message": "Invalid request payload",
+                                                 "details": details})
 
-@app.exception_handler(Exception)
-async def global_error(request: Request, exc: Exception):
-    api_logger.error("Unhandled exception: %s %s (%s)", request.method, request.url.path, type(exc).__name__)
-    return JSONResponse(status_code=500, content={"status": "error", "message": "Internal server error"})
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, ws_max_size=262144, ws_max_queue=16)
+    from serve import main
+    main(app)

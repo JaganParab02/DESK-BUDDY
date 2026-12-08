@@ -1,0 +1,9 @@
+**
+!backend/
+!backend/*.py
+!backend/requirements.txt
+!backend/ai/
+!backend/ai/*.py
+!backend/ai/providers/
+!backend/ai/providers/*.py
+backend/test_*.py

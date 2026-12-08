@@ -16,7 +16,7 @@ class UserCreate(StrictModel):
     @field_validator("password")
     @classmethod
     def password_byte_limit(cls, value: str) -> str:
-        if len(value.encode("utf-8")) > 72:
+        if "\x00" in value or len(value.encode("utf-8")) > 72:
             raise ValueError("Password must be at most 72 UTF-8 bytes")
         return value
 

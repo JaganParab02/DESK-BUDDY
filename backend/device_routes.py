@@ -1,14 +1,20 @@
-"""Authenticated device enrollment."""
+"""Owner-scoped device enrollment, discovery and credential management."""
+import asyncio
 import uuid
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from database import get_db
+from database import get_db, SessionLocal
 from models import User, Device
 from schemas import DeviceRegisterRequest, DeviceRegisterResponse
 from dependencies import get_current_user
 from device_credentials import create_device_token, hash_device_token
-from logger import api_logger
+from logger import event
+from websocket_manager import manager
 
 router = APIRouter(prefix="/devices", tags=["Devices"])
 
@@ -23,5 +29,56 @@ def register_device(payload: DeviceRegisterRequest, db: Session = Depends(get_db
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Device registration conflict") from exc
-    api_logger.info("Device registered: %s", device_id)
+    event("device_registered", device_id=device_id, user_id=current_user.id)
     return {"device_id": device_id, "device_token": token}
+
+
+DeviceID = Annotated[str, Path(min_length=1, max_length=128)]
+
+
+@router.get("")
+def list_devices(db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                 after: int = Query(0, ge=0, le=2**63 - 1), limit: int = Query(50, ge=1, le=100)):
+    devices = db.query(Device).filter(Device.user_id == user.id, Device.id > after).order_by(Device.id).limit(limit + 1).all()
+    return {
+        "items": [{"device_id": row.device_id, "device_name": row.device_name,
+                   "status": "revoked" if row.revoked_at else row.status,
+                   "last_seen": row.last_seen, "revoked_at": row.revoked_at} for row in devices[:limit]],
+        "next_after": devices[limit - 1].id if len(devices) > limit else None,
+    }
+
+
+def change_credential(device_id, user_id, revoke):
+    token = create_device_token()
+    with SessionLocal.begin() as db:
+        device = db.query(Device).filter_by(device_id=device_id, user_id=user_id).first()
+        if device is None:
+            raise HTTPException(404, "Device not found")
+        if device.revoked_at is not None:
+            if revoke:
+                return None
+            raise HTTPException(409, "Device revoked")
+        revoked_at = datetime.now(timezone.utc).replace(tzinfo=None) if revoke else None
+        db.execute(update(Device).where(Device.id == device.id).values(
+            device_token=hash_device_token(token), status="offline", revoked_at=revoked_at))
+    return None if revoke else token
+
+
+async def change_session(device_id, user_id, revoke):
+    async with manager.gate(device_id):
+        token = await asyncio.to_thread(change_credential, device_id, user_id, revoke)
+        await manager.invalidate(device_id)
+        event("device_revoked" if revoke else "device_credential_rotated", device_id=device_id, user_id=user_id)
+        return token
+
+
+@router.post("/{device_id}/rotate", response_model=DeviceRegisterResponse)
+async def rotate_device(device_id: DeviceID, user: User = Depends(get_current_user)):
+    token = await asyncio.shield(change_session(device_id, user.id, revoke=False))
+    return {"device_id": device_id, "device_token": token}
+
+
+@router.delete("/{device_id}", status_code=204)
+async def revoke_device(device_id: DeviceID, user: User = Depends(get_current_user)):
+    await asyncio.shield(change_session(device_id, user.id, revoke=True))
+    return Response(status_code=204)

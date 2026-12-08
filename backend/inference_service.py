@@ -1,5 +1,6 @@
 """Keep blocking provider calls off the ASGI event loop with bounded concurrency."""
 import asyncio
+from config import settings
 from schemas import WorkflowPlan
 
 class InferenceBusy(Exception):
@@ -12,7 +13,7 @@ class InferenceService:
     def __init__(self, max_concurrency: int = 2):
         self._slots = asyncio.Semaphore(max_concurrency)
 
-    async def plan(self, text: str, timeout: float = 30) -> WorkflowPlan:
+    async def plan(self, text: str, timeout: float = settings.inference_timeout) -> WorkflowPlan:
         try:
             await asyncio.wait_for(self._slots.acquire(), timeout=1)
         except asyncio.TimeoutError as exc:

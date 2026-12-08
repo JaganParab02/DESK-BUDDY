@@ -3,9 +3,9 @@ import os
 import importlib
 import logging
 from config import cloud_fallback_allowed
+from logger import event
 from .exceptions import ProviderConnectionError, UnsupportedProviderError
 
-logger = logging.getLogger(__name__)
 PROVIDERS = {"ollama": ("ollama_provider", "OllamaProvider", "llama3"),
              "groq": ("groq_provider", "GroqProvider", "llama-3.3-70b-versatile"),
              "openai": ("openai_provider", "OpenAIProvider", "gpt-4o"),
@@ -25,9 +25,9 @@ class LLMManager:
             try:
                 cls = getattr(importlib.import_module(f".providers.{module}", package=__package__), class_name)
                 self._instances[provider_name] = cls(host=os.getenv("OLLAMA_HOST", "http://localhost:11434")) if provider_name == "ollama" else cls()
-            except Exception as exc:
-                logger.warning("Provider initialization failed: %s (%s)", provider_name, type(exc).__name__)
-                raise ProviderConnectionError("Provider initialization failed") from exc
+            except Exception:
+                event("provider_initialization_failed", level=logging.WARNING, provider=provider_name)
+                raise ProviderConnectionError("Provider initialization failed") from None
         return self._instances[provider_name]
 
     def _get_model_for_provider(self, provider_name):
@@ -44,5 +44,5 @@ class LLMManager:
                 raise
             if self.primary_name == "ollama" and self.fallback_name != "ollama" and not cloud_fallback_allowed():
                 raise ProviderConnectionError("Cloud fallback is disabled") from None
-            logger.warning("Attempting configured fallback: %s", self.fallback_name)
+            event("provider_fallback", level=logging.WARNING)
             return generate(self.fallback_name)

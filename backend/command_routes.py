@@ -1,6 +1,9 @@
 """Authenticated REST commands and outbound desktop-agent WebSocket sessions."""
 import asyncio
 import json
+import logging
+import math
+from uuid import uuid4
 from fastapi import APIRouter, Header, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from models import User
 from dependencies import get_current_user
@@ -11,57 +14,103 @@ from command_service import owns_device, authenticate_device, update_presence
 from workflow_service import execute_workflow
 from inference_service import inference, InferenceBusy, InferenceTimeout
 from ai.exceptions import AIEngineError
-from logger import api_logger
+from config import settings
+from logger import event
+from protection import check_limit, count
 
 router = APIRouter(tags=["Commands & WebSockets"])
+
+def finite_number(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Invalid JSON number")
+    return number
+
 
 @router.websocket("/ws/agent/{device_id}")
 async def websocket_endpoint(websocket: WebSocket, device_id: str):
     header = websocket.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token or len(token) > 256:
+    if (scheme.lower() != "bearer" or not token or len(token) > 256 or len(device_id) > 128
+            or websocket.headers.get("origin") not in (None, *settings.origins)):
         await websocket.close(code=1008)
         return
-    if not await asyncio.to_thread(authenticate_device, device_id, token):
-        await websocket.close(code=1008)
-        return
-    if not await manager.connect(websocket, device_id):
-        return
+
+    session_id = None
+    close_code = 1011
     try:
-        await asyncio.to_thread(update_presence, device_id, "online")
-        while True:
-            raw = await asyncio.wait_for(websocket.receive_text(), timeout=75)
-            if len(raw) > 262144:
-                await websocket.close(code=1009)
-                break
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                await websocket.close(code=1008)
-                break
-            if data.get("type") == "heartbeat":
-                await asyncio.to_thread(update_presence, device_id, "online")
-            elif manager.receive_response(device_id, websocket, data):
-                await asyncio.to_thread(update_presence, device_id, "online")
-    except WebSocketDisconnect:
-        pass
-    except asyncio.TimeoutError:
-        await websocket.close(code=1001)
-    except Exception:
-        api_logger.warning("Agent connection ended: %s", device_id)
-        try:
-            await websocket.close(code=1011)
-        except Exception:
-            pass
-    finally:
-        # Resolve waiting requests immediately and prevent a new connection from
-        # racing the old session's persisted presence update.
-        if manager.disconnect(device_id, websocket, reserve=True):
+        async with manager.gate(device_id):
+            if not await asyncio.to_thread(authenticate_device, device_id, token):
+                event("agent_auth_rejected", level=logging.WARNING)
+                close_code = 1008
+                return
             try:
-                await asyncio.to_thread(update_presence, device_id, "offline")
-            except Exception:
-                api_logger.warning("Unable to update device presence: %s", device_id)
-            finally:
-                manager.release_closed_session(device_id)
+                check_limit("ws_device", device_id, settings.socket_rate)
+            except HTTPException:
+                close_code = 1008
+                return
+            if not await manager.connect(websocket, device_id):
+                close_code = None  # Duplicate connection already closed.
+                return
+            session_id = uuid4().hex
+            await asyncio.to_thread(update_presence, device_id, "online")
+        event("agent_connected", device_id=device_id, session_id=session_id)
+        while True:
+            remaining = manager.remaining(device_id)
+            raw = await asyncio.wait_for(websocket.receive(), timeout=min(settings.socket_idle, remaining))
+            if raw["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(raw["code"])
+            text = raw.get("text")
+            if text is None:
+                close_code = 1003
+                break
+            if len(text.encode("utf-8")) > settings.socket_bytes:
+                close_code = 1009
+                event("agent_message_too_large", level=logging.WARNING, session_id=session_id)
+                break
+            try:
+                check_limit("ws_message", device_id, settings.socket_message_rate)
+            except HTTPException:
+                close_code = 1008
+                break
+            try:
+                data = json.loads(text, parse_float=finite_number, parse_constant=finite_number)
+                if isinstance(data, dict):
+                    json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+            except (ValueError, RecursionError):
+                close_code = 1008
+                break
+            if not isinstance(data, dict):
+                close_code = 1008
+                break
+            async with manager.gate(device_id):
+                if manager.active_connections.get(device_id) is not websocket:
+                    close_code = None  # Credential management already closed it.
+                    break
+                if data.get("type") == "heartbeat" or manager.receive_response(device_id, websocket, data):
+                    await asyncio.to_thread(update_presence, device_id, "online")
+    except WebSocketDisconnect:
+        close_code = None
+    except TimeoutError:
+        close_code = 1001
+    except Exception:
+        event("agent_session_error", level=logging.WARNING, session_id=session_id)
+    finally:
+        async with manager.gate(device_id):
+            if manager.disconnect(device_id, websocket):
+                try:
+                    await asyncio.to_thread(update_presence, device_id, "offline")
+                except Exception:
+                    event("agent_presence_error", level=logging.WARNING, session_id=session_id)
+            elif session_id is not None:
+                close_code = None
+            if close_code is not None:
+                try:
+                    await asyncio.wait_for(websocket.close(code=close_code), timeout=2)
+                except Exception:
+                    event("agent_close_error", level=logging.WARNING, session_id=session_id)
+        if session_id is not None:
+            event("agent_disconnected", device_id=device_id, session_id=session_id, close_code=close_code)
 
 
 KeyHeader = Header(None, alias="Idempotency-Key", min_length=1, max_length=128,
@@ -72,6 +121,8 @@ async def submit(payload, user_id, key, operation):
     device_id = payload.device_id
     if not await asyncio.to_thread(owns_device, user_id, device_id):
         raise HTTPException(403, "Device not found or not owned by user")
+    check_limit("command_user", user_id, settings.command_rate)
+    check_limit("command_device", device_id, settings.device_rate)
     try:
         identity, status, fresh = await asyncio.to_thread(store.reserve, user_id, operation, payload, key)
     except store.KeyConflict:
@@ -79,6 +130,8 @@ async def submit(payload, user_id, key, operation):
     if not fresh:
         return {"workflow_id": identity, "workflow_status": status}
 
+    count("active_workflows")
+    event("workflow_submitted", workflow_id=identity, device_id=device_id, user_id=user_id)
     try:
         session = manager.active_connections.get(device_id)
         if session is None:
@@ -100,6 +153,8 @@ async def submit(payload, user_id, key, operation):
             request_id = await asyncio.to_thread(store.dispatch, identity, sequence)
             result = await manager.send_command_and_wait(device_id, command, request_id=request_id,
                                                          expected_session=session)
+            if result["status"] != "success":
+                count("command_failures")
             status = await asyncio.to_thread(store.finish, identity, sequence, request_id, result["status"])
             return result
 
@@ -120,8 +175,10 @@ async def submit(payload, user_id, key, operation):
         try:
             await asyncio.to_thread(store.abort, identity, "execution_interrupted")
         except Exception:
-            api_logger.error("workflow_id=%s status=reconciliation_pending", identity)
+            event("workflow_reconciliation_pending", level=logging.ERROR, workflow_id=identity)
         raise HTTPException(503, "Workflow interrupted; check history", headers={"X-Workflow-ID": identity}) from None
+    finally:
+        count("active_workflows", -1)
 
 
 async def plan_request(prompt):
@@ -135,6 +192,7 @@ async def plan_request(prompt):
     except (AIEngineError, ValueError):
         raise HTTPException(422, "AI could not produce a valid plan") from None
     except Exception:
+        event("provider_unavailable", level=logging.WARNING)
         raise HTTPException(502, "AI provider unavailable") from None
 
 

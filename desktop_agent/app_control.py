@@ -62,7 +62,7 @@ def open_application(app_name: str) -> dict:
             f"Unknown application: '{app_name}'. "
             f"Supported applications: {supported}"
         )
-        logger.warning(error_msg)
+        logger.warning("Unknown application")
         return {"status": "error", "message": error_msg}
 
     app_info = APP_REGISTRY[app_key]
@@ -77,7 +77,7 @@ def open_application(app_name: str) -> dict:
             stderr=subprocess.DEVNULL,
         )
         success_msg = f"{display_name} opened successfully"
-        logger.info(success_msg)
+        logger.info("Application opened")
         return {"status": "success", "message": success_msg}
 
     except FileNotFoundError:
@@ -85,15 +85,15 @@ def open_application(app_name: str) -> dict:
             f"Could not find executable for {display_name} at '{executable}'. "
             f"Please verify the application is installed."
         )
-        logger.error(error_msg)
+        logger.error("Application executable not installed")
         return {"status": "error", "message": error_msg}
 
     except PermissionError:
         error_msg = f"Permission denied when trying to open {display_name}."
-        logger.error(error_msg)
+        logger.error("Application launch permission denied")
         return {"status": "error", "message": error_msg}
 
-    except Exception as e:
-        error_msg = f"Failed to open {display_name}: {e}"
-        logger.error(error_msg, exc_info=True)
+    except Exception:
+        error_msg = "Failed to open application"
+        logger.error(error_msg)
         return {"status": "error", "message": error_msg}

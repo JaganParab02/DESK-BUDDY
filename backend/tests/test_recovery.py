@@ -143,12 +143,19 @@ def test_agent_requires_local_approval(monkeypatch):
     spec.loader.exec_module(agent)
     responses = []
     class Socket:
+        state = agent.State.OPEN
         async def send(self, data):
             responses.append(json.loads(data))
     envelope = {"request_id": "simulated", "action": "get_system_status", "expires_at": time.time()+30}
     for answer in ("n", "y"):
         monkeypatch.setattr("builtins.input", lambda prompt: answer)
         asyncio.run(agent._respond(Socket(), envelope))
+    closed = Socket()
+    def approve_after_close(prompt):
+        closed.state = agent.State.CLOSED
+        return "y"
+    monkeypatch.setattr("builtins.input", approve_after_close)
+    asyncio.run(agent._respond(closed, envelope))
     assert [r["status"] for r in responses] == ["denied", "success"]
     assert called == [{"action": "get_system_status"}]
 

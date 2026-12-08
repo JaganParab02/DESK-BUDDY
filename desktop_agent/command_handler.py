@@ -61,8 +61,6 @@ def handle_command(command: dict) -> dict:
         logger.error(error_msg)
         return {"status": "error", "message": error_msg}
 
-    logger.info(f"Received action: '{action}'")
-
     # ── Route to the appropriate module ──
 
     if action == "open_app":
@@ -94,5 +92,5 @@ def handle_command(command: dict) -> dict:
             f"Unknown action: '{action}'. "
             f"Supported actions: {', '.join(SUPPORTED_ACTIONS)}"
         )
-        logger.warning(error_msg)
+        logger.warning("Unknown local action")
         return {"status": "error", "message": error_msg}

@@ -1,0 +1,50 @@
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${DESKBUDDY_BIND_IP:-127.0.0.1}:80:80"
+      - "${DESKBUDDY_BIND_IP:-127.0.0.1}:443:443"
+    environment:
+      DESKBUDDY_DOMAIN: "${DESKBUDDY_DOMAIN:?set DESKBUDDY_DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+  backend:
+    build: .
+    restart: unless-stopped
+    network_mode: "service:proxy"
+    depends_on:
+      proxy:
+        condition: service_started
+        restart: true
+    env_file: "${DESKBUDDY_ENV_FILE:-backend/.env}"
+    environment:
+      DESKBUDDY_MODE: production
+      ALLOWED_HOSTS: "${DESKBUDDY_DOMAIN:?set DESKBUDDY_DOMAIN}"
+      TRUSTED_PROXY_IPS: "127.0.0.1"
+      DATABASE_URL: "${DESKBUDDY_DATABASE_URL:-sqlite:////data/deskbuddy.db}"
+    volumes:
+      - deskbuddy_data:/data
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp
+    init: true
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "python", "-m", "container_health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  caddy_data:
+  caddy_config:
+  deskbuddy_data:

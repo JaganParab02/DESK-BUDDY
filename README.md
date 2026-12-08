@@ -95,7 +95,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 Copy `backend/.env.example` to `backend/.env`. Set `JWT_SECRET_KEY` to your generated value. Never commit `.env`. Configure an available model/provider; Ollama is the default. From `backend/`:
 
 ```bash
-python -m uvicorn main:app --host 127.0.0.1 --port 8000 --ws-max-size 262144 --ws-max-queue 16
+python -m serve
 ```
 
 Open [API documentation](http://127.0.0.1:8000/docs). Offline Swagger assets are optional. If desired, run `python download_swagger.py` from `backend/` before starting the server.
@@ -104,14 +104,19 @@ Open [API documentation](http://127.0.0.1:8000/docs). Offline Swagger assets are
 
 | Method | Endpoint | Authentication |
 |---|---|---|
-| GET | `/health` | None |
-| POST | `/auth/register` | None |
+| GET | `/health`, `/health/live`, `/health/ready` | None |
+| POST | `/auth/register` | None. Enabled by default in development. |
 | POST | `/auth/login` | Username/email and password form |
+| POST | `/auth/logout` | User JWT. Revokes all user access tokens. |
+| GET | `/devices` | User JWT. Lists only the caller's devices. |
 | POST | `/devices/register` | User JWT |
+| POST | `/devices/{device_id}/rotate` | Owner JWT. Returns a fresh device token once. |
+| DELETE | `/devices/{device_id}` | Owner JWT. Revokes the device and closes its session. |
 | POST | `/command` | User JWT and device ownership |
 | POST | `/command/natural` | User JWT and device ownership |
 | GET | `/workflows` | User JWT |
 | GET | `/workflows/{workflow_id}` | User JWT and workflow ownership |
+| GET | `/ops/metrics` | User JWT |
 | WS | `/ws/agent/{device_id}` | Device bearer token header |
 
 Use Swagger UI to register a user (password: at least 10 characters, at most 72 UTF-8 bytes), log in and authorize protected endpoints. Register your own device. Save the returned device ID and token securely.
@@ -124,7 +129,9 @@ python main.py --server DEV_YOUR_DEVICE_ID
 
 Enter the device token at the hidden prompt. Do not pass the token as a command-line argument. The agent will prompt for local approval before each remote action. Requests that expire before approval are not executed.
 
-For a same-machine demo the default agent endpoint is `ws://localhost:8000/ws/agent/`. A non-loopback deployment requires an explicitly configured `DESKBUDDY_WS_URL` using `wss://` with a valid certificate. Configure an HTTPS reverse proxy for the REST API too; the application does not provision it automatically.
+For a same-machine demo the default agent endpoint is `ws://localhost:8000/ws/agent/`. Remote use requires an explicit `DESKBUDDY_WS_URL` using `wss://` with a trusted certificate. See the [HTTPS and Docker runbook](DEPLOYMENT.md) for production setup.
+
+Log in again after upgrading from v2.2. A logout invalidates the account's outstanding JWTs. Device credentials remain separate. List your devices with `GET /devices?limit=50` and pass the returned `next_after` as `after` to continue. Rotation and revocation disconnect the existing socket and invalidate the previous token. Restart the agent with the rotated token, or re-enroll a revoked device. A dispatched command interrupted by either operation has an unknown outcome if no valid result was already accepted.
 
 ### Structured command example
 
@@ -150,7 +157,7 @@ Supply a unique `Idempotency-Key` header when submitting a command you may need 
 
 Use `GET /workflows?limit=20&offset=0&status=succeeded` with your JWT. The optional `device_id` filter accepts your own devices. Page size is 1 to 100 and offset is 0 to 100000. Fetch an item's ordered steps with `GET /workflows/{workflow_id}`. History contains safe action metadata. Full results are available in the original response only.
 
-Before upgrading, stop the backend and make a private database backup. The next startup migrates SQLite and reconciles unfinished work without dispatch. See [migration instructions](CORE_UPGRADE.md) and [workflow states and 30-day retention](ARCHITECTURE.md).
+Before upgrading, verify a private SQLite backup. The next startup migrates SQLite and reconciles unfinished work without dispatch. See [backup and upgrade procedures](DEPLOYMENT.md) and [workflow states and 30-day retention](ARCHITECTURE.md).
 
 ### Supported actions
 
@@ -178,8 +185,9 @@ The tests use simulated sockets and mocked inference. GitHub Actions runs core t
 - Start with a fresh development database or back up the original before upgrading; legacy device tokens are hashed during startup. Rotate credentials if old databases or logs were exposed.
 - The server intentionally supports a single process/worker. Do not launch multiple workers with the in-memory connection manager.
 - Historical logs are not scrubbed by this upgrade. New audit records omit prompt text, filenames and full responses.
-- The current prototype does not have refresh tokens, device revocation UI, distributed workflows, per-user API throttling, packaging or a GUI. Use a controlled local environment until those safeguards are implemented.
-- Provider SDK calls and model availability require live verification. The inference deadline bounds the HTTP wait, not guaranteed cancellation of a running SDK thread.
+- Access tokens expire and can be revoked through logout. Clients sign in again for a new token. Device revocation is available through the API.
+- Rate limits are per process. See [configuration and limits](DEPLOYMENT.md) for quotas, request limits and readiness checks.
+- Provider SDK calls and model availability require live verification. The inference deadline bounds the HTTP wait. A running SDK thread may finish later.
 - Screenshot capture and file lookup may reveal private data; they require local approval. No screen image is transmitted.
 
-See [CORE_UPGRADE.md](CORE_UPGRADE.md) for migration notes and verification steps.
+See the [deployment and recovery runbook](DEPLOYMENT.md) for production setup and verification steps.

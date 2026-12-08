@@ -43,7 +43,7 @@ start() {
     [[ -x "$PY" ]] || { echo "Run setup first"; return 1; }
     mkdir -p "$BACKEND_DIR/logs"
     cd "$BACKEND_DIR"
-    nohup "$PY" -m uvicorn main:app --host 127.0.0.1 --port 8000 --ws-max-size 262144 --ws-max-queue 16 >> "$LOG_FILE" 2>&1 &
+    nohup "$PY" -m serve >> "$LOG_FILE" 2>&1 &
     echo $! > "$PID_FILE"
     # Verify startup rather than claiming that a launched PID means the app is ready.
     for _ in {1..20}; do

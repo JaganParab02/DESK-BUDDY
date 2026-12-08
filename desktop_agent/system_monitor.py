@@ -101,7 +101,7 @@ def get_system_status() -> dict:
         logger.info("System status retrieved successfully")
         return {"status": "success", "data": system_data}
 
-    except Exception as e:
-        error_msg = f"Failed to retrieve system status: {e}"
-        logger.error(error_msg, exc_info=True)
+    except Exception:
+        error_msg = "Failed to retrieve system status"
+        logger.error(error_msg)
         return {"status": "error", "message": error_msg}

@@ -12,7 +12,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from config import jwt_secret
 from database import SessionLocal
-from logger import api_logger
+from logger import event
 from models import CommandLog, Workflow, WorkflowStep
 
 WorkflowStatus = Literal["queued", "running", "succeeded", "failed", "denied",
@@ -110,7 +110,7 @@ def dispatch(identity, sequence):
         step.request_id = str(uuid4())
         request_id = step.request_id
         step_id = step.id
-    api_logger.info("workflow_id=%s step_id=%d status=dispatching", identity, step_id)
+    event("workflow_step_dispatch_marked", workflow_id=identity, step_id=step_id)
     return request_id
 
 
@@ -151,8 +151,8 @@ def finish(identity, sequence, request_id, result):
             close(flow, plan, "failed" if failed else "succeeded", "step_failed" if failed else None)
         status = flow.status
         step_id = step.id
-    api_logger.info("workflow_id=%s step_id=%d step_status=%s workflow_status=%s",
-                    identity, step_id, RESULTS[result], status)
+    event("workflow_step_finished", workflow_id=identity, step_id=step_id,
+          step_status=RESULTS[result], workflow_status=status)
     return status
 
 

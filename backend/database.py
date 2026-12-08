@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 from config import BASE_DIR
 
 SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'sqlite.db'}")
-engine = create_engine(SQLALCHEMY_DATABASE_URL,
+engine = create_engine(SQLALCHEMY_DATABASE_URL, hide_parameters=True,
     connect_args={"check_same_thread": False, "timeout": 5} if SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {})
 
 if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):

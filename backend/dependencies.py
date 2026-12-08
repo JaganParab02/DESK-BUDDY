@@ -1,44 +1,30 @@
-"""
-dependencies.py — FastAPI Dependencies
+"""Resolve only current, signed user credentials."""
+import hmac
+import logging
 
-Contains dependencies for injecting database sessions and extracting 
-authenticated users from JWT tokens.
-"""
-
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+from jwt import InvalidTokenError
+
+from auth import decode_access_token
+from config import settings
 from database import SessionLocal
+from logger import event
 from models import User
-from auth import SECRET_KEY, ALGORITHM
+from protection import check_limit
 
-# This tells FastAPI where the login endpoint is for Swagger UI
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 
-def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
-    """
-    Validates the JWT token, extracts the email, and fetches the user from the DB.
-    Raises 401 Unauthorized if the token is invalid or the user doesn't exist.
-    """
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    
+
+def get_current_user(token: str | None = Depends(oauth2_scheme)) -> User:
     try:
-        # Decode the JWT
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        email: str = payload.get("sub")
-        if email is None:
-            raise credentials_exception
-    except JWTError:
-        raise credentials_exception
-        
-    # Fetch user from DB
-    with SessionLocal() as db:
-        user = db.query(User).filter(User.email == email).first()
-    if user is None:
-        raise credentials_exception
-        
-    return user
+        identity, version = decode_access_token(token)
+        with SessionLocal() as db:
+            user = db.get(User, identity)
+        if user is not None and hmac.compare_digest(user.token_version.encode(), version.encode()):
+            check_limit("user", identity, settings.user_rate)
+            return user
+    except (InvalidTokenError, ValueError, TypeError, OverflowError):
+        pass
+    event("access_token_rejected", level=logging.WARNING)
+    raise HTTPException(401, "Could not validate credentials", headers={"WWW-Authenticate": "Bearer"})
