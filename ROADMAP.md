@@ -1,0 +1,12 @@
+# Release roadmap
+
+Review priorities with Jagan before beginning each proposed release.
+
+| Version | Scope and dependency | Exit criteria |
+|---|---|---|
+| v2.1 | Authenticated, validated, consent-based command execution | Baseline regressions pass. Live desktop and provider validation are separate checks. |
+| v2.2 | Durable workflows on the v2.1 single-worker execution path | Additive migrations pass, duplicate submissions have one dispatch in tests, recovery never replays an uncertain action. |
+| v2.3 proposed | Production hardening after v2.2 review. Rate limits, request limits, device/token rotation and revocation, TLS, Docker, readiness, backups and observability | Controlled deployment, restore tests and security review before public exposure. |
+| v2.4 proposed | Scaling after hardening. Evaluate PostgreSQL, workers, distributed queues, WebSocket routing, leases and fencing | Explicit ownership/routing and tested multi-instance coordination and failure recovery. |
+| v3.0 proposed | Opt-in memory, context-aware planning, typed tools and consent-aware scheduling | Deletion and retention controls, evaluations and approval-preserving scheduling tests. |
+| v4.0 proposed | Web dashboard, device management, progress, notifications, voice and mobile clients | Accessible authenticated interfaces, clear approvals, platform tests and user acceptance. |

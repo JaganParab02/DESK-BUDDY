@@ -49,13 +49,16 @@ class ConnectionManager:
     def release_closed_session(self, device_id: str):
         self._closing.discard(device_id)
 
-    async def send_command_and_wait(self, device_id: str, command: dict, timeout: float = 30) -> dict:
+    async def send_command_and_wait(self, device_id: str, command: dict, timeout: float = 30, *,
+                                    request_id: str | None = None, expected_session=None) -> dict:
         websocket = self.active_connections.get(device_id)
+        if expected_session is not None and websocket is not expected_session:
+            return {"status": "unknown", "message": "Session ended"}
         if websocket is None:
             return {"status": "error", "message": "Device offline"}
         if len(self.pending_requests) >= self.max_pending or self._device_counts.get(device_id, 0) >= self.max_per_device:
             return {"status": "error", "message": "Device or server busy"}
-        request_id = str(uuid.uuid4())
+        request_id = request_id or str(uuid.uuid4())
         future = asyncio.get_running_loop().create_future()
         self.pending_requests[request_id] = PendingRequest(device_id, websocket, future)
         self._device_counts[device_id] = self._device_counts.get(device_id, 0) + 1
@@ -91,7 +94,7 @@ class ConnectionManager:
             return False
         # Do not accept arbitrary status values or echo the correlation ID to clients.
         if not isinstance(response.get("status"), str) or response["status"] not in {"success", "error", "timeout", "denied"}:
-            pending.future.set_result({"status": "error", "message": "Invalid device response"})
+            pending.future.set_result({"status": "unknown", "message": "Invalid device response"})
             return False
         pending.future.set_result({k: v for k, v in response.items() if k != "request_id"})
         return True

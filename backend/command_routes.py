@@ -1,12 +1,13 @@
 """Authenticated REST commands and outbound desktop-agent WebSocket sessions."""
 import asyncio
 import json
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from models import User
 from dependencies import get_current_user
-from schemas import APICommandRequest, NaturalLanguageRequest
+from schemas import APICommandRequest, NaturalLanguageRequest, WorkflowPlan
+import workflow_store as store
 from websocket_manager import manager
-from command_service import owns_device, authenticate_device, update_presence, execute_logged_step
+from command_service import owns_device, authenticate_device, update_presence
 from workflow_service import execute_workflow
 from inference_service import inference, InferenceBusy, InferenceTimeout
 from ai.exceptions import AIEngineError
@@ -62,35 +63,88 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
             finally:
                 manager.release_closed_session(device_id)
 
-async def authorize(user_id: int, device_id: str):
+
+KeyHeader = Header(None, alias="Idempotency-Key", min_length=1, max_length=128,
+                   pattern=r"^[A-Za-z0-9._~-]+$")
+
+
+async def submit(payload, user_id, key, operation):
+    device_id = payload.device_id
     if not await asyncio.to_thread(owns_device, user_id, device_id):
-        raise HTTPException(status_code=403, detail="Device not found or not owned by user")
-    if device_id not in manager.active_connections:
-        raise HTTPException(status_code=409, detail="Device is offline")
+        raise HTTPException(403, "Device not found or not owned by user")
+    try:
+        identity, status, fresh = await asyncio.to_thread(store.reserve, user_id, operation, payload, key)
+    except store.KeyConflict:
+        raise HTTPException(409, "Key already used for a different request") from None
+    if not fresh:
+        return {"workflow_id": identity, "workflow_status": status}
+
+    try:
+        session = manager.active_connections.get(device_id)
+        if session is None:
+            raise HTTPException(409, "Device is offline")
+        natural = isinstance(payload, NaturalLanguageRequest)
+        if natural:
+            plan = await plan_request(payload.text)
+        else:
+            plan = WorkflowPlan(steps=[payload.command])
+        if not await asyncio.to_thread(owns_device, user_id, device_id):
+            raise HTTPException(403, "Device not found or not owned by user")
+        if manager.active_connections.get(device_id) is not session:
+            raise HTTPException(409, "Device session ended")
+        await asyncio.to_thread(store.save_plan, identity, plan)
+        sequence = 0
+        async def execute_step(command):
+            nonlocal sequence, status
+            sequence += 1
+            request_id = await asyncio.to_thread(store.dispatch, identity, sequence)
+            result = await manager.send_command_and_wait(device_id, command, request_id=request_id,
+                                                         expected_session=session)
+            status = await asyncio.to_thread(store.finish, identity, sequence, request_id, result["status"])
+            return result
+
+        response = await execute_workflow(plan, execute_step, natural and payload.continue_on_error,
+                                          workflow_id=identity)
+        if not natural:
+            response = response["steps"][0]["result"]
+        return {**response, "workflow_id": identity, "workflow_status": status}
+    except HTTPException as exc:
+        await asyncio.to_thread(store.abort, identity, f"submission_{exc.status_code}")
+        exc.headers = {"X-Workflow-ID": identity}
+        raise
+    except asyncio.CancelledError:
+        await asyncio.shield(asyncio.to_thread(store.abort, identity, "request_cancelled"))
+        raise
+    except Exception:
+        # If storage remains unavailable, the committed marker survives for startup reconciliation.
+        try:
+            await asyncio.to_thread(store.abort, identity, "execution_interrupted")
+        except Exception:
+            api_logger.error("workflow_id=%s status=reconciliation_pending", identity)
+        raise HTTPException(503, "Workflow interrupted; check history", headers={"X-Workflow-ID": identity}) from None
+
+
+async def plan_request(prompt):
+    try:
+        plan = await inference.plan(prompt)
+        return WorkflowPlan.model_validate(plan.model_dump() if isinstance(plan, WorkflowPlan) else plan)
+    except InferenceBusy:
+        raise HTTPException(503, "AI engine busy") from None
+    except InferenceTimeout:
+        raise HTTPException(504, "AI planning timed out") from None
+    except (AIEngineError, ValueError):
+        raise HTTPException(422, "AI could not produce a valid plan") from None
+    except Exception:
+        raise HTTPException(502, "AI provider unavailable") from None
+
 
 @router.post("/command")
-async def execute_command(payload: APICommandRequest, current_user: User = Depends(get_current_user)):
-    user_id = current_user.id
-    await authorize(user_id, payload.device_id)
-    return await execute_logged_step(user_id, payload.device_id, payload.command.model_dump())
+async def execute_command(payload: APICommandRequest, current_user: User = Depends(get_current_user),
+                          key: str | None = KeyHeader):
+    return await submit(payload, current_user.id, key, "command")
+
 
 @router.post("/command/natural")
-async def execute_natural_command(payload: NaturalLanguageRequest, current_user: User = Depends(get_current_user)):
-    user_id = current_user.id
-    await authorize(user_id, payload.device_id)
-    try:
-        plan = await inference.plan(payload.text)
-    except InferenceBusy:
-        raise HTTPException(status_code=503, detail="AI engine busy")
-    except InferenceTimeout:
-        raise HTTPException(status_code=504, detail="AI planning timed out")
-    except AIEngineError:
-        raise HTTPException(status_code=422, detail="AI could not produce a valid plan")
-    except Exception:
-        api_logger.warning("AI planning failed")
-        raise HTTPException(status_code=502, detail="AI provider unavailable")
-    # Recheck authorization/connection after inference; it may have taken time.
-    await authorize(user_id, payload.device_id)
-    async def execute_step(command):
-        return await execute_logged_step(user_id, payload.device_id, command)
-    return await execute_workflow(plan, execute_step, payload.continue_on_error)
+async def execute_natural_command(payload: NaturalLanguageRequest, current_user: User = Depends(get_current_user),
+                                  key: str | None = KeyHeader):
+    return await submit(payload, current_user.id, key, "natural")

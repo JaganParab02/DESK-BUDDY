@@ -42,7 +42,7 @@ backend/
   auth.py                # JWT and password hashing
   auth_routes.py         # Registration/login
   command_routes.py      # REST and agent WebSocket endpoints
-  command_service.py     # Authorization, presence, step audit
+  command_service.py     # Device authentication, ownership and presence
   config.py              # Environment loading and secret validation
   device_credentials.py  # Device token hashing
   device_routes.py       # Enrollment
@@ -50,6 +50,9 @@ backend/
   schemas.py             # Shared strict schemas
   websocket_manager.py   # Connection state and response correlation
   workflow_service.py    # Sequential plan execution
+  workflow_store.py      # Reservation, durable transitions and recovery
+  workflow_routes.py     # Authenticated workflow history
+  migrations.py          # Versioned SQLite schema changes
   tests/                 # Unit and simulated API integration tests
   main.py                # API entry point and lifecycle
  desktop_agent/
@@ -107,6 +110,8 @@ Open [API documentation](http://127.0.0.1:8000/docs). Offline Swagger assets are
 | POST | `/devices/register` | User JWT |
 | POST | `/command` | User JWT and device ownership |
 | POST | `/command/natural` | User JWT and device ownership |
+| GET | `/workflows` | User JWT |
+| GET | `/workflows/{workflow_id}` | User JWT and workflow ownership |
 | WS | `/ws/agent/{device_id}` | Device bearer token header |
 
 Use Swagger UI to register a user (password: at least 10 characters, at most 72 UTF-8 bytes), log in and authorize protected endpoints. Register your own device. Save the returned device ID and token securely.
@@ -139,6 +144,14 @@ Use `POST /command/natural`:
 
 The backend validates the generated plan and executes permitted steps sequentially. Each step returns an individual status. `continue_on_error` can allow subsequent steps after an ordinary failure, but a timeout, denial or unknown execution outcome always stops the plan. A successful response does not imply the application is production-ready.
 
+### Durable workflow history
+
+Supply a unique `Idempotency-Key` header when submitting a command you may need to retry. The initial successful response includes `workflow_id` and `workflow_status` alongside the existing fields. A matching repeat returns only those two fields. A changed request using the same scoped key returns HTTP 409. Submission errors after reservation include the ID in `X-Workflow-ID` when available.
+
+Use `GET /workflows?limit=20&offset=0&status=succeeded` with your JWT. The optional `device_id` filter accepts your own devices. Page size is 1 to 100 and offset is 0 to 100000. Fetch an item's ordered steps with `GET /workflows/{workflow_id}`. History contains safe action metadata. Full results are available in the original response only.
+
+Before upgrading, stop the backend and make a private database backup. The next startup migrates SQLite and reconciles unfinished work without dispatch. See [migration instructions](CORE_UPGRADE.md) and [workflow states and 30-day retention](ARCHITECTURE.md).
+
 ### Supported actions
 
 | Action | Parameters | Behavior |
@@ -165,7 +178,7 @@ The tests use simulated sockets and mocked inference. GitHub Actions runs core t
 - Start with a fresh development database or back up the original before upgrading; legacy device tokens are hashed during startup. Rotate credentials if old databases or logs were exposed.
 - The server intentionally supports a single process/worker. Do not launch multiple workers with the in-memory connection manager.
 - Historical logs are not scrubbed by this upgrade. New audit records omit prompt text, filenames and full responses.
-- The current prototype does not have refresh tokens, device revocation UI, distributed workflows, durable idempotency, per-user API throttling, packaging or a GUI. Use a controlled local environment until those safeguards are implemented.
+- The current prototype does not have refresh tokens, device revocation UI, distributed workflows, per-user API throttling, packaging or a GUI. Use a controlled local environment until those safeguards are implemented.
 - Provider SDK calls and model availability require live verification. The inference deadline bounds the HTTP wait, not guaranteed cancellation of a running SDK thread.
 - Screenshot capture and file lookup may reveal private data; they require local approval. No screen image is transmitted.
 

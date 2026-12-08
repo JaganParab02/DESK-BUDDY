@@ -6,7 +6,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.openapi.docs import get_swagger_ui_html
 from config import BASE_DIR
-from database import engine, Base, SessionLocal
+import asyncio
+from database import engine, SessionLocal
+from migrations import migrate
+from workflow_store import recover
+from workflow_routes import router as history_router
 from models import Device, CommandLog
 from device_credentials import PREFIX, hash_device_token
 from logger import api_logger
@@ -14,9 +18,9 @@ from auth_routes import router as auth_router
 from device_routes import router as device_router
 from command_routes import router as command_router
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+def startup():
+    migrate(engine)
+    recover()
     # One-time, backwards-compatible credential migration. Existing agent tokens remain valid.
     with SessionLocal() as db:
         for device in db.query(Device).all():
@@ -25,11 +29,16 @@ async def lifespan(app: FastAPI):
             device.status = "offline"
         db.query(CommandLog).filter(CommandLog.status == "pending").update({"status": "unknown"})
         db.commit()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await asyncio.to_thread(startup)
     yield
 
 static_dir = BASE_DIR / "static"
 local_docs = all((static_dir / f).is_file() for f in ("swagger-ui-bundle.js", "swagger-ui.css"))
-app = FastAPI(title="DeskBuddy API", version="2.1.0", lifespan=lifespan,
+app = FastAPI(title="DeskBuddy API", version="2.2.0", lifespan=lifespan,
               docs_url=None if local_docs else "/docs")
 if local_docs:
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
@@ -41,6 +50,7 @@ if local_docs:
 app.include_router(auth_router)
 app.include_router(device_router)
 app.include_router(command_router)
+app.include_router(history_router)
 
 @app.get("/health")
 def health():

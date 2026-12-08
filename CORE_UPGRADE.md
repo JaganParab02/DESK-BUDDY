@@ -39,7 +39,7 @@ This package strengthens the existing prototype. It does not add a dashboard, a 
 - Verify logs contain no raw tokens, private prompts or full command results.
 - Test the chosen local and cloud model configuration; never turn on cloud fallback without understanding data handling.
 
-## Still pending
+## Pending at the v2.1 baseline
 
 - Full live Windows and provider verification; remote TLS/reverse-proxy setup and security review.
 - Login/API rate limiting and request size limits at the reverse proxy; refresh/revocation endpoints, explicit device lifecycle/rotation UI, security review of credential storage and backups.
@@ -48,3 +48,9 @@ This package strengthens the existing prototype. It does not add a dashboard, a 
 - File indexing and paginated search, database migrations beyond the minimal existing-token conversion, and load/penetration testing.
 
 This is a development upgrade, not a claim of production readiness. Do not expose it to the public internet in its current state.
+
+## Upgrading to v2.2
+
+Stop every backend process and take a consistent private SQLite backup (use SQLite backup tooling or copy the closed database with any journal/WAL files). Preserve the matching private configuration. First rehearse on a disposable copy via DATABASE_URL. Start a single worker. Migration 22 adds workflows, workflow_steps, indexes and a migration ledger. Existing users, devices and command audits remain. Startup retains the existing token hashing and presence reset and reconciles unfinished work before accepting requests.
+
+To roll back, stop the worker and restore the pre-upgrade database and matching application/configuration together. Restoring discards updates since the backup, including idempotency reservations. Review externally completed actions before submitting anything again. See [architecture](ARCHITECTURE.md) for outcome_unknown and retention behavior.
