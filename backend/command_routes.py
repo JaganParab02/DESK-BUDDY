@@ -1,10 +1,13 @@
 """Authenticated REST commands and outbound desktop-agent WebSocket sessions."""
 import asyncio
-import json
 import logging
-import math
 from uuid import uuid4
 from fastapi import APIRouter, Header, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
+from agent_messages import decode
+import database
+import pg_queue
 from models import User
 from dependencies import get_current_user
 from schemas import APICommandRequest, NaturalLanguageRequest, WorkflowPlan
@@ -14,18 +17,11 @@ from command_service import owns_device, authenticate_device, update_presence
 from workflow_service import execute_workflow
 from inference_service import inference, InferenceBusy, InferenceTimeout
 from ai.exceptions import AIEngineError
-from config import settings
+from config import integer, service_role, settings
 from logger import event
 from protection import check_limit, count
 
 router = APIRouter(tags=["Commands & WebSockets"])
-
-def finite_number(value):
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError("Invalid JSON number")
-    return number
-
 
 @router.websocket("/ws/agent/{device_id}")
 async def websocket_endpoint(websocket: WebSocket, device_id: str):
@@ -34,6 +30,13 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
     if (scheme.lower() != "bearer" or not token or len(token) > 256 or len(device_id) > 128
             or websocket.headers.get("origin") not in (None, *settings.origins)):
         await websocket.close(code=1008)
+        return
+    if service_role() == "api":
+        await websocket.close(code=1008)
+        return
+    if database.distributed():
+        from pg_gateway import gateway
+        await gateway.accept(websocket, device_id, token)
         return
 
     session_id = None
@@ -74,13 +77,8 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
                 close_code = 1008
                 break
             try:
-                data = json.loads(text, parse_float=finite_number, parse_constant=finite_number)
-                if isinstance(data, dict):
-                    json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+                data = decode(text)
             except (ValueError, RecursionError):
-                close_code = 1008
-                break
-            if not isinstance(data, dict):
                 close_code = 1008
                 break
             async with manager.gate(device_id):
@@ -115,12 +113,53 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
 
 KeyHeader = Header(None, alias="Idempotency-Key", min_length=1, max_length=128,
                    pattern=r"^[A-Za-z0-9._~-]+$")
+PreferHeader = Header(None, alias="Prefer", max_length=128)
 
 
-async def submit(payload, user_id, key, operation):
+async def submit_shared(payload, user_id, key, operation, asynchronous):
+    try:
+        identity, status, fresh = await asyncio.to_thread(
+            pg_queue.enqueue, user_id, operation, payload, key, not asynchronous)
+    except store.KeyConflict:
+        raise HTTPException(409, "Key already used for a different request") from None
+    except (pg_queue.QueueFull, SQLAlchemyError):
+        raise HTTPException(503, "Workflow queue unavailable or full", headers={"Retry-After": "1"}) from None
+    summary = {"workflow_id": identity, "workflow_status": status}
+    if asynchronous:
+        return JSONResponse(summary, 202, headers={"Location": f"/workflows/{identity}",
+                          "Preference-Applied": "respond-async", "X-Workflow-ID": identity})
+    if not fresh:
+        return summary
+    event("workflow_queued", workflow_id=identity, device_id=payload.device_id, user_id=user_id)
+    headers = {"X-Workflow-ID": identity}
+    try:
+        async with asyncio.timeout(integer("WORKFLOW_HTTP_WAIT", 300, 1, 900)):
+            while True:
+                reply = await asyncio.to_thread(pg_queue.read_reply, identity)
+                if reply is not None:
+                    if reply["code"] >= 400:
+                        raise HTTPException(reply["code"], reply["body"]["detail"], headers=headers)
+                    return reply["body"]
+                await asyncio.sleep(0.15)
+    except TimeoutError:
+        raise HTTPException(504, "Workflow accepted; check history", headers=headers) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Workflow accepted; check history", headers=headers) from None
+
+
+async def submit(payload, user_id, key, operation, prefer=None):
+    if service_role() == "gateway":
+        raise HTTPException(404, "Endpoint unavailable")
     device_id = payload.device_id
     if not await asyncio.to_thread(owns_device, user_id, device_id):
         raise HTTPException(403, "Device not found or not owned by user")
+    asynchronous = "respond-async" in {part.strip().lower() for part in (prefer or "").split(",")}
+    if database.distributed():
+        await asyncio.to_thread(check_limit, "command_user", user_id, settings.command_rate)
+        await asyncio.to_thread(check_limit, "command_device", device_id, settings.device_rate)
+        return await submit_shared(payload, user_id, key, operation, asynchronous)
+    if asynchronous:
+        raise HTTPException(409, "Asynchronous submissions require PostgreSQL")
     check_limit("command_user", user_id, settings.command_rate)
     check_limit("command_device", device_id, settings.device_rate)
     try:
@@ -198,11 +237,11 @@ async def plan_request(prompt):
 
 @router.post("/command")
 async def execute_command(payload: APICommandRequest, current_user: User = Depends(get_current_user),
-                          key: str | None = KeyHeader):
-    return await submit(payload, current_user.id, key, "command")
+                          key: str | None = KeyHeader, prefer: str | None = PreferHeader):
+    return await submit(payload, current_user.id, key, "command", prefer)
 
 
 @router.post("/command/natural")
 async def execute_natural_command(payload: NaturalLanguageRequest, current_user: User = Depends(get_current_user),
-                                  key: str | None = KeyHeader):
-    return await submit(payload, current_user.id, key, "natural")
+                                  key: str | None = KeyHeader, prefer: str | None = PreferHeader):
+    return await submit(payload, current_user.id, key, "natural", prefer)

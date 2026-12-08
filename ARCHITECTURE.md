@@ -1,4 +1,53 @@
-# DeskBuddy v2.3 architecture
+# DeskBuddy v2.4 architecture
+
+SQLite remains the single-process path for local use. PostgreSQL schema 24 supports independently replicated HTTP API processes, WebSocket gateways, and workflow workers. Each role uses the same application image. PostgreSQL owns the job queue, session leases, request quotas, credential state, and workflow history. Redis and a message broker would add another consistency boundary without replacing any of those durable writes in the current design.
+
+## Architecture before and after
+
+```mermaid
+flowchart LR
+    Client --> App["v2.3 FastAPI process"]
+    App --> SQLite["SQLite history and credentials"]
+    App --> Socket["Local socket and pending futures"]
+    Socket <--> Agent["Windows agent and visible approval"]
+```
+
+```mermaid
+flowchart LR
+    Client --> Caddy
+    Agent["Windows agent and visible approval"] <-->|WSS| Caddy
+    Caddy --> APIs["HTTP API replicas"]
+    Caddy --> Gateways["WebSocket gateway replicas"]
+    APIs --> PG[("PostgreSQL")]
+    Workers["Workflow worker replicas"] <--> PG
+    Gateways <--> PG
+```
+
+The v2.3 HTTP request performed inference and owned dispatch till completion. Its local socket map could see only devices connected to that process. SQLite serialized writes using `BEGIN IMMEDIATE`. Starting another process would create independent quotas and presence state, allow both processes to see old credential state during dispatch, and make startup recovery unsafe against active work. PostgreSQL instances only read the version ledger at startup. A separate migrator obtains an advisory transaction lock before changing schema.
+
+## Scheduling and fencing
+
+1. Submission atomically reserves a workflow and writes its encrypted queue job. The existing scoped idempotency constraint is authoritative across replicas. One brief scheduling lock serializes capacity checks and per-device allocation. Workers skip locked candidates and use independent transactions for inference, plan persistence, routing, and results.
+2. A worker claims the oldest eligible job, attaches its process identity and increments its fencing counter. At most one claimed workflow runs for a device. Independent devices can progress concurrently. Lease decisions use PostgreSQL's clock. Routine renewal and every worker mutation require the current owner, fence, and unexpired lease.
+3. The worker pins the live session generation before planning. Each step creates a durable ledger marker and encrypted dispatch envelope together. The correct gateway advances the envelope from ready to offered, then consumes the offer in a separate transaction before its first transport attempt. Those transitions are one-way. During the bounded send it rechecks ownership, session identity and lease under the device and job locks. The worker never sends directly.
+4. The gateway accepts a result only for its authenticated socket, pinned session and generation, current job and dispatch ID. Persisting a result updates the corresponding workflow step and its redacted audit atomically. Duplicate or delayed results fail the status and identity checks.
+5. A worker heartbeat and bounded sweeper recover expired ownership. Work whose plan has never been persisted may be requeued while its age permits. A persisted plan without a dispatch marker is interrupted. An unresolved dispatch marker is conservatively recorded as unknown. Subsequent actions are skipped. Recovery emits no desktop commands.
+
+The lease and database commit cannot atomically include execution on another computer. An action already delivered can complete while the worker, gateway or database is unavailable. PostgreSQL and the gateway prevent a second attempt at the same durable marker, while the agent enforces its visible approval and expiry window. The cancel endpoint applies only before the plan is persisted.
+
+## Authentication, routing and quota state
+
+Credential changes take the device row lock and invalidate its route generation in the same transaction as the token update. The gateway discovers invalidation on polling, closes the local socket and also checks authority before every send and response. An obsolete process cannot regain ownership after another generation has been assigned. Each instance validates the shared user token version. JWT, encryption and rate settings must be consistent across replicas.
+
+A bounded sharded PostgreSQL quota table enforces IP, account, user, command and socket limits. Both database modes use the configurable rate window, which defaults to 60 seconds. On PostgreSQL failure security checks reject requests. Liveness stays independent. API readiness also requires a current worker heartbeat. Gateway readiness requires the database and its coordination loop.
+
+## Privacy and operational trade-offs
+
+No prompts, arguments or full results are added to workflow history or audit rows. PostgreSQL job envelopes use AES-GCM and a shared dedicated key. Request and dispatch payloads are cleared after use. The only full-result mailbox is for the original synchronous caller, and expires after 30 seconds if unread. The async API produces metadata only. WAL and physical storage can retain prior ciphertext, so operators protect database storage, backups and keys and exclude job data from logical backups.
+
+Queue depth, active workers and routes, durations, and recent unknown outcomes come from PostgreSQL. HTTP counters remain per process and use process identifiers for aggregation at collection. Polling gives durable handoff without a broker. It adds database traffic and bounded latency, as does the single scheduling lock. The Caddy and PostgreSQL instances in the example Compose setup are centralized. See [deployment and recovery](DEPLOYMENT.md).
+
+## SQLite compatibility
 
 FastAPI runs one worker. REST users authenticate with JWTs. Device enrollment stores a token hash. Device WebSockets authenticate by bearer header. The WebSocket manager owns live connections, request deadlines, capacity limits and futures bound to a specific device and socket. A reconnect establishes a new session.
 

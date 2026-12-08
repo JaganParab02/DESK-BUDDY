@@ -1,9 +1,10 @@
 """Owner-scoped views of durable history."""
 from datetime import timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
-from database import SessionLocal
+from database import SessionLocal, distributed
 from dependencies import get_current_user
 from models import Device, User, Workflow
 from workflow_store import WorkflowStatus, steps
@@ -51,3 +52,19 @@ def detail(workflow_id: str, user: User = Depends(get_current_user)):
             view(step, "id sequence action status started_at finished_at error_code")
             for step in steps(db, workflow_id)
         ]}
+
+
+@router.delete("/{workflow_id}", status_code=204)
+def cancel_queued(workflow_id: str, user: User = Depends(get_current_user)):
+    if not distributed():
+        raise HTTPException(409, "Queue cancellation requires PostgreSQL")
+    from pg_queue import cancel
+    try:
+        result = cancel(workflow_id, user.id)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Workflow queue unavailable", headers={"Retry-After": "1"}) from None
+    if result is None:
+        raise HTTPException(404, "Workflow not found")
+    if not result:
+        raise HTTPException(409, "Workflow has passed the cancellation boundary")
+    return Response(status_code=204)

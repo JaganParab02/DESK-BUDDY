@@ -1,5 +1,54 @@
 # DeskBuddy implementation record
 
+## v2.4 scalable backend
+
+Status is **complete for local review**. Branch `feature/v2.4-scalable-backend` starts at fetched `origin/main` commit `94804f91c23c1dcf67230d4636eee7b25635ba2a`. The original checkout was clean and the pre-edit test suite passed all 64 tests. Work is presented before commit or deployment.
+
+### Architecture and security review
+
+| Initial limitation | Implemented behavior |
+|---|---|
+| SQLite writer serialization, SQLite-only insert and startup migrations | SQLite remains local. PostgreSQL uses bounded pools, dialect-aware persistence, controlled schema 24 migration under an advisory lock and startup schema validation. |
+| The HTTP handler owned inference and the whole desktop workflow | Atomic reservation and encrypted durable queue. Independent worker processes claim with increasing fences, renew leases and serialize work per device. |
+| Local pending futures and WebSocket presence made routing dependent on process placement | A gateway keeps only its own sockets. PostgreSQL coordinates session generation and a durable one-shot handoff. The gateway validates current device, route, job and dispatch before transmission or result acceptance. |
+| Per-process auth quotas and local socket invalidation | Sharded shared quota state, shared JWT version checks and transactional device invalidation. Gateways close obsolete sessions when they observe invalidation. Database outages fail closed. |
+| Recovery happened only during a single-process startup | Workers reconcile expired leases while other instances stay active. Only a job whose plan has not been persisted is eligible for requeue. Unresolved durable dispatches become unknown. |
+| SQLite-only backup and recovery | PostgreSQL logical backup runbook and tested restore reset. The SQLite importer verifies schema, counts and constraints in an empty destination, transfers credential and workflow state, and advances sequences before cutover. |
+
+Reused features include bcrypt, PyJWT, hashed device credentials, the four-action model and agent protocol, visible local approval, step sequencing, idempotency fingerprints and audit retention. Psycopg adds the PostgreSQL driver. Cryptography is declared directly for AES-GCM queue envelopes. The queue key is separate from the JWT signing key. PostgreSQL provides coordination and durability for this release. No broker is required.
+
+Final review covered consistent device-before-job locks at the transport boundary, lease and session expiration, replay and duplicate acknowledgement, queue capacity, reaper behavior, credential restoration, and fail-closed quotas. A send that cannot be confirmed and persisted stays unknown. A lost HTTP result can be recovered as workflow metadata. Full replies live only in short-lived encrypted mailboxes for the originating synchronous caller. No exactly-once claim is made for external desktop actions.
+
+### Verification
+
+- Both Python trees compiled. The full suite passed 72 tests with a 30-second per-test timeout. Two opt-in benchmark cases were run separately.
+- Disposable PostgreSQL 17.4 exercised concurrent migrations, cross-instance idempotency, queue backpressure, worker claim/renewal/expiration, fencing, duplicate transport handling, shared quotas, SQLite import, sequence reconciliation and native `pg_dump`/`pg_restore`.
+- Two API processes, two gateway processes and two workers against real PostgreSQL handled dispatch from one API to another process's simulated socket. Revocation closed that socket, invalidated the device credential and stopped the workflow as unknown. Logout applied across instances. Deliberate loss of test database connectivity failed closed and recovered when the database became reachable again. A separate graceful worker shutdown test verified heartbeat retirement.
+- The Python advisory scan reported no known vulnerabilities in the resolved backend dependencies, including Psycopg.
+- Caddyfile and Compose configuration validation passed. The Docker Desktop Linux daemon was unavailable, so image build and container runtime checks remain pending. The local server, sockets and provider fixture were disposable. The owner-reported v2.3 Windows/provider rehearsals remain separate from v2.4 live verification.
+
+### Performance rehearsal
+
+Windows build 22631, Intel Core i5-11300H with 8 visible logical CPUs, Python 3.11, and PostgreSQL 17.4 on the same host. Each run used 40 synchronous one-step submissions, 8 request clients, 4 simulated agents, up to 4 active workflows per worker, a pool cap of 8 per process, and immediate fake acknowledgements. Startup and enrollment were outside the timing window. The single-replica baseline used one combined API/gateway process and one worker. The comparison used two of each.
+
+| Combined API/gateway processes and workers | Seconds | Requests/sec | Completed workflows/sec | Median | P95 | P99 | Median queue wait | DB sessions after load | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 + 1 | 4.078 | 9.81 | 9.81 | 773.0 ms | 1143.3 ms | 1254.5 ms | 367.5 ms | 14 | 0/40 |
+| 2 + 2 | 4.125 | 9.70 | 9.70 | 672.0 ms | 1125.8 ms | 1150.1 ms | 286.5 ms | 21 | 0/40 |
+
+The extra replicas reduced median latency and queue wait in this short run. Throughput was essentially unchanged, and the database maintained more sessions. The small sample, single host, four per-device execution lanes and simulated acknowledgements limit the conclusion. The workload does not measure real provider latency, approval time or network-separated replicas.
+
+To reproduce from `backend/`, set `DESKBUDDY_TEST_POSTGRES_URL` to a disposable server that permits creation of test databases. Set `DESKBUDDY_BENCHMARK=1` and `DESKBUDDY_BENCHMARK_REQUESTS=40`. Run `python -m pytest -q --timeout=30 tests/test_postgres.py -k benchmark`. The run prints throughput, latency, queue wait, connection count and errors.
+
+### File inventory
+
+- Deployment files created are `Caddyfile.scalable`, `compose.scalable.yaml` and `postgres-init.sql`.
+- Backend files created are `backend/agent_messages.py`, `backend/coordination_models.py`, `backend/pg_gateway.py`, `backend/pg_queue.py`, `backend/pg_rate.py`, `backend/pg_schema.py`, `backend/pg_sessions.py`, `backend/queue_crypto.py`, `backend/worker.py` and `backend/tests/test_postgres.py`.
+- Backend files modified are `backend/.env.example`, `backend/command_routes.py`, `backend/config.py`, `backend/database.py`, `backend/device_routes.py`, `backend/logger.py`, `backend/main.py`, `backend/protection.py`, `backend/requirements.txt`, `backend/serve.py`, `backend/workflow_routes.py` and `backend/workflow_store.py`.
+- Project files modified are `.github/workflows/deskbuddy-ci.yml`, `ARCHITECTURE.md`, `CHANGELOG.md`, `DEPLOYMENT.md`, `PROGRESS.md`, `README.md` and `ROADMAP.md`.
+
+See [architecture](ARCHITECTURE.md) for diagrams and the failure model, [README](README.md) for API compatibility, and [deployment](DEPLOYMENT.md) for Windows verification, deployment, migration, backups and rollback. The Compose PostgreSQL and proxy instances remain centralized. Native Windows/device and provider rehearsals, container networking and image verification, and longer multi-host load tests remain before operational sign-off. The new ledger and worker boundaries give v3.0 a basis for further design, while live reliability and approval guarantees remain release criteria.
+
 ## v2.3 production hardening
 
 Status is **complete for local review**. The working branch is `feature/v2.3-production-hardening`, based on fetched `origin/main` at `2bcd3e497b02c2477df728d5976d2053ac0543a5`. The initial checkout was clean. Baseline tests returned 49 passed. The owner reported successful v2.2 Windows agent, provider and migration rehearsals. Those reports are historical and separate from v2.3 verification.

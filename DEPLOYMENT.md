@@ -1,4 +1,59 @@
-# DeskBuddy v2.3 deployment and recovery
+# DeskBuddy deployment and recovery
+
+## PostgreSQL deployment for v2.4
+
+Use PostgreSQL 16 or newer and Python 3.11 or newer. For a local process deployment, set `DATABASE_URL` to a PostgreSQL URL, provide credentials through a private environment or libpq configuration, and run `python -m pg_schema migrate` from `backend/`. Run `python -m worker` independently, then start `python -m serve`. The default ASGI role serves both HTTP and WebSockets. Select `DESKBUDDY_ROLE=api` or `gateway` to split them. Use a verified PostgreSQL TLS configuration for remote database traffic. SQLite retains its prior single-process deployment below.
+
+For the Compose stack, keep all real values in private env files. Set `DESKBUDDY_DOMAIN`, a bootstrap `POSTGRES_PASSWORD`, a distinct `DESKBUDDY_DB_PASSWORD`, and `DESKBUDDY_QUEUE_KEY` in the Compose environment. Generate the queue key using `secrets.token_urlsafe(32)`. All replicas use the same key, JWT secret and rate settings. Compose starts the PostgreSQL migrator ahead of application roles and grants the runtime role DML permissions plus read-only access to the version ledger. The initializer creates the runtime role on an empty PostgreSQL volume. On a separately managed database, provision and configure that role before migration. Set `PG_RUNTIME_ROLE` for the migrator to grant the same permissions.
+
+```sh
+docker compose -f compose.scalable.yaml config --quiet
+docker compose -f compose.scalable.yaml build migrate
+docker compose -f compose.scalable.yaml up -d --scale api=2 --scale gateway=2 --scale worker=2
+docker compose -f compose.scalable.yaml ps
+docker compose -f compose.scalable.yaml exec api python -m provision_user
+```
+
+Caddy discovers replicas on the private ingress network and forwards the agent path to gateways. Application roles trust forwarding only from Caddy's ingress IP and their local health probe. The proxy publishes loopback ports by default. For a local rehearsal, use a hostname resolving to the host and a certificate trusted by the test client. A public hostname requires operator-verified DNS, firewall rules, and certificate issuance. Docker DNS arranges discovery, and Compose reports per-container readiness. Caddy's DNS-backed upstreams can temporarily include starting or unhealthy replicas. Treat transient routing failures as errors and consult the workflow ID or idempotency key before resubmitting. PostgreSQL and Caddy are single instances in this Compose topology.
+
+| Setting | Default and purpose |
+|---|---|
+| `DB_POOL_SIZE` | 8 connections per process, with no overflow. Size the database connection budget for every role and reserve headroom for maintenance. |
+| `QUEUE_CAPACITY` | 256 active jobs and unread reply mailboxes. New submissions receive HTTP 503 when full. |
+| `QUEUE_MAX_AGE` | 120 seconds for work awaiting a claim. |
+| `WORKFLOW_LEASE_SECONDS` | 15 seconds, renewed by the worker. Database time governs expiration. |
+| `WORKFLOW_HTTP_WAIT` | 300 seconds for a synchronous caller. A 504 after acceptance includes a workflow ID. Check history before retrying. |
+| `WORKER_CONCURRENCY` | Two workflows per worker and at most one claimed workflow per device across all workers. |
+| `RATE_LIMIT_WINDOW` | Shared quota window in seconds, 60 by default. Use one value on all replicas. |
+| `QUEUE_ENCRYPTION_KEY` | Dedicated 32-byte key in URL-safe base64. Drain jobs and stop replicas before rotating it. |
+
+Check public liveness and readiness before exercising commands. Provision two test devices and connect the Windows agent in visible mode with `DESKBUDDY_WS_URL=wss://your-host/ws/agent/`. Submit a structured request and a mocked or approved natural-language request through different API replicas. Approve one and deny one. Rotate a connected device through a different API replica, then test revocation while awaiting local approval. Assert that the old token cannot reconnect and that the pending workflow is unknown when execution was uncertain. A device that needs access again must re-enroll. Confirm shared idempotency across replicas before introducing additional traffic.
+
+### SQLite cutover and PostgreSQL rollback
+
+1. Rehearse using a disposable schema-23 SQLite snapshot and a fresh PostgreSQL target. Apply schema 24 with `python -m pg_schema migrate`.
+2. Pause all SQLite producers and the old backend for the final cutover. Take and verify a fresh SQLite snapshot using the existing backup tool. Keep the old worker stopped until cutover or rollback has been decided. Pause target application traffic as well.
+3. Run `python -m pg_schema import-sqlite path/to/snapshot.db --dry-run`. Review the table counts. Then run the same command with `--maintenance-confirmed` in place of `--dry-run`. The final import acquires a SQLite writer reservation and exclusively locks the initialized empty PostgreSQL tables. It rejects incompatible schemas and non-empty targets. The transaction preserves recorded identities, timestamps, credentials, and relationships. It reconciles unfinished work and resets sequences. Dry run rolls back.
+4. Start the new workers and backend processes, confirm readiness, then switch ingress. Keep the matching JWT key if existing tokens and idempotency fingerprints are to remain valid. Native agents reconnect to the new gateways.
+5. For rollback, stop the PostgreSQL application roles and retain their database and history. Restore the pre-cutover SQLite snapshot to a new file using the SQLite backup tool and start the SQLite service against that file. Restore revokes restored device enrollments and invalidates user access tokens. Reconcile post-cutover actions against the retained PostgreSQL history before sending any request again. The restored SQLite snapshot omits operations committed after the cutover.
+
+### PostgreSQL backup and recovery
+
+Use a private libpq service configuration and an access-controlled encrypted backup destination. Choose retention based on recovery objectives, such as 14 daily and 4 weekly verified dumps, and expire older archives only after the replacement archive passes verification. In the example below, `deskbuddy-backup` and `deskbuddy-restore` are libpq service names with the latter targeting a fresh, empty database. Keep the four coordination table definitions for schema compatibility and omit their ephemeral data. The workflow ledger, credential digests and migration history remain in the archive.
+
+```sh
+PGSERVICE=deskbuddy-backup pg_dump --format=custom --file=deskbuddy-YYYYMMDD.dump \
+  --exclude-table-data=public.deskbuddy_jobs --exclude-table-data=public.deskbuddy_device_routes \
+  --exclude-table-data=public.deskbuddy_workers --exclude-table-data=public.deskbuddy_quotas
+pg_restore --list deskbuddy-YYYYMMDD.dump
+PGSERVICE=deskbuddy-restore pg_restore --exit-on-error --single-transaction \
+  --no-owner --no-privileges --dbname=service=deskbuddy-restore deskbuddy-YYYYMMDD.dump
+python -m pg_schema reset-restored
+```
+
+For the final command, point `DATABASE_URL` at the restored database with maintenance privileges. Keep the API, workers and gateways stopped. The reset clears coordination state, invalidates user sessions, revokes restored device credentials and reconciles active workflows without replay. Run the migrator with `PG_RUNTIME_ROLE` to reapply access grants where required. Verify schema, data counts and recovery status before admitting traffic. Logical dumps exclude queue ciphertext. For physical backups or point-in-time recovery, protect WAL and reapply the same credential and queue reset before the restored server accepts connections.
+
+## SQLite deployment and recovery for v2.3 and v2.4
 
 ## Configuration
 

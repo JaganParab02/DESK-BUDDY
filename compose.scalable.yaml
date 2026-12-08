@@ -1,0 +1,132 @@
+x-app: &app
+  image: deskbuddy-v24:local
+  env_file: "${DESKBUDDY_ENV_FILE:-backend/.env}"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  init: true
+  stop_grace_period: 45s
+  logging: {driver: local}
+  environment: &app-env
+    DESKBUDDY_MODE: production
+    ALLOWED_HOSTS: "${DESKBUDDY_DOMAIN:?set DESKBUDDY_DOMAIN}"
+    TRUSTED_PROXY_IPS: "127.0.0.1,172.29.44.2"
+    DATABASE_URL: "postgresql+psycopg://deskbuddy@db/deskbuddy"
+    PGPASSWORD: "${DESKBUDDY_DB_PASSWORD:?set DESKBUDDY_DB_PASSWORD}"
+    QUEUE_ENCRYPTION_KEY: "${DESKBUDDY_QUEUE_KEY:?set DESKBUDDY_QUEUE_KEY}"
+    DESKBUDDY_BIND_HOST: "0.0.0.0"
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: deskbuddy_admin
+      POSTGRES_DB: deskbuddy
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      DESKBUDDY_DB_PASSWORD: "${DESKBUDDY_DB_PASSWORD:?set DESKBUDDY_DB_PASSWORD}"
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-deskbuddy.sql:ro
+    networks: [storage]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "deskbuddy_admin", "-d", "deskbuddy"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: {driver: local}
+  migrate:
+    <<: *app
+    build: .
+    command: ["python", "-m", "pg_schema", "migrate"]
+    environment:
+      <<: *app-env
+      DATABASE_URL: "postgresql+psycopg://deskbuddy_admin@db/deskbuddy"
+      PGPASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      PG_RUNTIME_ROLE: deskbuddy
+    networks: [storage]
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    <<: *app
+    command: ["python", "-m", "worker"]
+    environment:
+      <<: *app-env
+      WORKER_HEALTH_FILE: "/tmp/deskbuddy-worker"
+    networks: [storage, providers]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "worker", "--health"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+    restart: unless-stopped
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      DESKBUDDY_ROLE: api
+    networks: [storage, ingress]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      worker:
+        condition: service_started
+    healthcheck: &api-health
+      test: ["CMD", "python", "-m", "container_health"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+  gateway:
+    <<: *app
+    environment:
+      <<: *app-env
+      DESKBUDDY_ROLE: gateway
+    networks: [storage, ingress]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *api-health
+    restart: unless-stopped
+  proxy:
+    image: caddy:2-alpine
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    environment:
+      DESKBUDDY_DOMAIN: "${DESKBUDDY_DOMAIN:?set DESKBUDDY_DOMAIN}"
+    networks:
+      ingress:
+        ipv4_address: 172.29.44.2
+      certificates:
+    ports:
+      - "${DESKBUDDY_BIND_IP:-127.0.0.1}:80:80"
+      - "${DESKBUDDY_BIND_IP:-127.0.0.1}:443:443"
+    volumes:
+      - ./Caddyfile.scalable:/etc/caddy/Caddyfile:ro
+      - proxy_data:/data
+      - proxy_config:/config
+    restart: unless-stopped
+    logging: {driver: local}
+
+networks:
+  storage:
+    internal: true
+  ingress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.44.0/24
+  providers:
+  certificates:
+
+volumes:
+  pg_data:
+  proxy_data:
+  proxy_config:

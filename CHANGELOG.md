@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v2.4
+
+- Add a PostgreSQL backend with controlled schema 24 migration, shared rate limits and runtime roles for HTTP, gateways and workers. Keep the SQLite development path.
+- Add a durable queue with per-device serialization, worker leases, session fencing and cross-instance socket handoff. Recover uncertain sends without replay.
+- Add the `Prefer: respond-async` contract and owner-scoped cancellation before the plan is persisted.
+- Add a verified SQLite-to-PostgreSQL importer, PostgreSQL backup and restore procedures, scalable Compose configuration and real PostgreSQL integration tests.
+
 ## Unreleased — v2.3
 
 - Require explicit JWT claims, support account-wide logout, and add owner-scoped device listing, credential rotation and revocation.

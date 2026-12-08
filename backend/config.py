@@ -58,6 +58,7 @@ class Settings:
     socket_rate: int
     socket_message_rate: int
     limiter_keys: int
+    rate_window: int
     socket_bytes: int
     socket_capacity: int
     socket_idle: int
@@ -81,8 +82,11 @@ def load_settings():
         if not hosts or not proxy_ips or any(host in {"localhost", "127.0.0.1"} for host in hosts):
             raise RuntimeError("Production requires public ALLOWED_HOSTS and explicit TRUSTED_PROXY_IPS")
         database = os.getenv("DATABASE_URL", "")
-        if not database.startswith("sqlite:///") or not Path(database.removeprefix("sqlite:///")).is_absolute() or "?" in database:
-            raise RuntimeError("Production DATABASE_URL must name an absolute SQLite file")
+        if database.startswith(("postgresql://", "postgresql+psycopg://")):
+            if not urlsplit(database).hostname:
+                raise RuntimeError("Production DATABASE_URL requires a PostgreSQL host")
+        elif not database.startswith("sqlite:///") or not Path(database.removeprefix("sqlite:///")).is_absolute() or "?" in database:
+            raise RuntimeError("Production DATABASE_URL must name an absolute SQLite file or PostgreSQL server")
     if any(not host.isascii() or not all(char.isalnum() or char in ".-" for char in host) for host in hosts):
         raise RuntimeError("ALLOWED_HOSTS accepts exact hostnames only")
     for address in proxy_ips:
@@ -123,6 +127,7 @@ def load_settings():
         socket_rate=integer("WS_CONNECT_RATE", 30, 1, 1000),
         socket_message_rate=integer("WS_MESSAGE_RATE", 180, 1, 10000),
         limiter_keys=integer("RATE_LIMIT_KEYS", 8192, 16, 65536),
+        rate_window=integer("RATE_LIMIT_WINDOW", 60, 1, 3600),
         socket_bytes=integer("WS_MAX_BYTES", 262144, 1024, 1048576),
         socket_capacity=integer("WS_CAPACITY", 128, 1, 1024),
         socket_idle=integer("WS_IDLE_TIMEOUT", 75, 25, 600),
@@ -133,6 +138,14 @@ def load_settings():
 
 
 settings = load_settings()
+
+
+def service_role():
+    role = os.getenv("DESKBUDDY_ROLE", "all")
+    if role not in {"all", "api", "gateway"}:
+        raise RuntimeError("DESKBUDDY_ROLE must be all, api or gateway")
+    return role
+
 
 def cloud_fallback_allowed() -> bool:
     return flag("ALLOW_CLOUD_FALLBACK", False)

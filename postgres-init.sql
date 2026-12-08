@@ -1,0 +1,2 @@
+\getenv runtime_password DESKBUDDY_DB_PASSWORD
+CREATE ROLE deskbuddy LOGIN PASSWORD :'runtime_password' NOSUPERUSER NOCREATEDB NOCREATEROLE;

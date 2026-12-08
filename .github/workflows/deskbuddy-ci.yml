@@ -18,6 +18,34 @@ jobs:
       - run: python -m compileall -q backend desktop_agent
       - run: python -m pytest -q --timeout=30 tests
         working-directory: backend
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: deskbuddy_test
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U deskbuddy_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: python -m pip install -r backend/requirements-dev.txt
+      - run: python -m pytest -q --timeout=30 tests/test_postgres.py
+        working-directory: backend
+        env:
+          DESKBUDDY_TEST_POSTGRES_URL: postgresql://deskbuddy_test:disposable_ci_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
   dependency-audit:
     runs-on: ubuntu-latest
     steps:

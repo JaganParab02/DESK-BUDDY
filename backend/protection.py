@@ -8,11 +8,13 @@ from threading import Lock
 from uuid import uuid4
 
 from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
 from config import settings
 from logger import event, request_id
+import database
 
 
 class RateLimiter:
@@ -43,8 +45,8 @@ class RateLimiter:
             return None
 
 
-ip_limiter = RateLimiter(settings.limiter_keys)
-identity_limiter = RateLimiter(settings.limiter_keys)
+ip_limiter = RateLimiter(settings.limiter_keys, settings.rate_window)
+identity_limiter = RateLimiter(settings.limiter_keys, settings.rate_window)
 metrics = {
     "requests_ok": 0, "requests_failed": 0, "request_duration_ms_total": 0,
     "rate_limited": 0, "active_workflows": 0, "command_failures": 0,
@@ -55,6 +57,7 @@ metrics_lock = Lock()
 def count(metric, value=1):
     with metrics_lock:
         metrics[metric] += value
+        return metrics[metric]
 
 
 def snapshot():
@@ -63,11 +66,25 @@ def snapshot():
 
 
 def retry_after(limiter, scope, key, limit):
-    wait = limiter.retry_after(scope, key, limit)
+    if database.distributed():
+        from pg_rate import retry_after as shared_retry
+        try:
+            wait = shared_retry(scope, key, limit)
+        except SQLAlchemyError:
+            raise HTTPException(503, "Rate limit coordination unavailable", headers={"Retry-After": "1"}) from None
+    else:
+        wait = limiter.retry_after(scope, key, limit)
     if wait is not None:
-        count("rate_limited")
-        event("rate_limited", level=logging.WARNING, scope=scope)
+        total = count("rate_limited")
+        if total % 64 == 1:
+            event("rate_limited", level=logging.WARNING, scope=scope, violations=total)
     return wait
+
+
+async def ip_quota(scope, ip, limit):
+    if database.distributed():
+        return await asyncio.to_thread(retry_after, ip_limiter, scope, ip, limit)
+    return retry_after(ip_limiter, scope, ip, limit)
 
 
 def check_limit(scope, key, limit):
@@ -121,8 +138,21 @@ class RequestProtection:
 
         try:
             if scope["type"] == "websocket":
-                wait = retry_after(ip_limiter, "ws_ip", ip, settings.socket_rate)
+                if self.sockets >= settings.socket_capacity:
+                    await send({"type": "websocket.close", "code": 1013})
+                    return
+                self.sockets += 1
+                try:
+                    wait = await ip_quota("ws_ip", ip, settings.socket_rate)
+                except HTTPException:
+                    self.sockets -= 1
+                    await send({"type": "websocket.close", "code": 1013})
+                    return
+                except BaseException:
+                    self.sockets -= 1
+                    raise
                 if wait is not None or (settings.production and scope["scheme"] != "wss"):
+                    self.sockets -= 1
                     if wait is not None and "websocket.http.response" in scope.get("extensions", {}):
                         await send({"type": "websocket.http.response.start", "status": 429,
                                     "headers": [(b"retry-after", str(wait).encode())]})
@@ -130,10 +160,6 @@ class RequestProtection:
                     else:
                         await send({"type": "websocket.close", "code": 1008})
                     return
-                if self.sockets >= settings.socket_capacity:
-                    await send({"type": "websocket.close", "code": 1013})
-                    return
-                self.sockets += 1
                 try:
                     await self.app(scope, receive, send)
                 except Exception:
@@ -147,17 +173,23 @@ class RequestProtection:
             if settings.production and scope["scheme"] != "https":
                 await reject(400, "HTTPS required")
                 return
-            wait = retry_after(ip_limiter, "api_ip", ip, settings.api_rate)
-            if wait is None and path.rstrip("/") in {"/auth/login", "/auth/register"}:
-                wait = retry_after(ip_limiter, "auth_ip", ip, settings.auth_rate)
-            if wait is not None:
-                await reject(429, "Too many requests", wait)
-                return
             if self.in_flight >= settings.http_concurrency:
                 await reject(503, "Server busy", 1)
                 return
             self.in_flight += 1
             admitted = True
+            try:
+                # Liveness remains reachable while PostgreSQL is unavailable.
+                wait = None if database.distributed() and path == "/health/live" else await ip_quota(
+                    "api_ip", ip, settings.api_rate)
+                if wait is None and path.rstrip("/") in {"/auth/login", "/auth/register"}:
+                    wait = await ip_quota("auth_ip", ip, settings.auth_rate)
+            except HTTPException as error:
+                await reject(error.status_code, error.detail, 1)
+                return
+            if wait is not None:
+                await reject(429, "Too many requests", wait)
+                return
             lengths = headers.getlist("content-length")
             if lengths and (len(lengths) != 1 or not lengths[0].isascii()
                             or not lengths[0].isdigit() or len(lengths[0]) > 18):
@@ -209,5 +241,6 @@ class RequestProtection:
                 count("requests_ok" if status < 400 else "requests_failed")
                 count("request_duration_ms_total", elapsed)
                 route = getattr(scope.get("route"), "path", None)
-                event("http_request", route=route, status=status, duration_ms=elapsed)
+                if status != 429:
+                    event("http_request", route=route, status=status, duration_ms=elapsed)
             request_id.reset(context)

@@ -117,6 +117,7 @@ Open [API documentation](http://127.0.0.1:8000/docs). Offline Swagger assets are
 | GET | `/workflows` | User JWT |
 | GET | `/workflows/{workflow_id}` | User JWT and workflow ownership |
 | GET | `/ops/metrics` | User JWT |
+| DELETE | `/workflows/{workflow_id}` | Owner JWT. Cancels before planning is durably committed in PostgreSQL mode. |
 | WS | `/ws/agent/{device_id}` | Device bearer token header |
 
 Use Swagger UI to register a user (password: at least 10 characters, at most 72 UTF-8 bytes), log in and authorize protected endpoints. Register your own device. Save the returned device ID and token securely.
@@ -157,6 +158,8 @@ Supply a unique `Idempotency-Key` header when submitting a command you may need 
 
 Use `GET /workflows?limit=20&offset=0&status=succeeded` with your JWT. The optional `device_id` filter accepts your own devices. Page size is 1 to 100 and offset is 0 to 100000. Fetch an item's ordered steps with `GET /workflows/{workflow_id}`. History contains safe action metadata. Full results are available in the original response only.
 
+PostgreSQL mode also accepts `Prefer: respond-async` on both command endpoints. A `202` response includes the workflow ID and a `Location` link for polling. Requests without that preference continue to wait for the existing synchronous result format when available. If a wait ends after acceptance, the response carries a workflow ID so clients can check history. Cancellation is owner-scoped and returns `409` once the workflow passes the cancellation boundary.
+
 Before upgrading, verify a private SQLite backup. The next startup migrates SQLite and reconciles unfinished work without dispatch. See [backup and upgrade procedures](DEPLOYMENT.md) and [workflow states and 30-day retention](ARCHITECTURE.md).
 
 ### Supported actions
@@ -183,10 +186,10 @@ The tests use simulated sockets and mocked inference. GitHub Actions runs core t
 ## Security and current limitations
 
 - Start with a fresh development database or back up the original before upgrading; legacy device tokens are hashed during startup. Rotate credentials if old databases or logs were exposed.
-- The server intentionally supports a single process/worker. Do not launch multiple workers with the in-memory connection manager.
+- SQLite runs one backend process. PostgreSQL supports separate API, gateway and worker replicas through the [scalable deployment](DEPLOYMENT.md).
 - Historical logs are not scrubbed by this upgrade. New audit records omit prompt text, filenames and full responses.
 - Access tokens expire and can be revoked through logout. Clients sign in again for a new token. Device revocation is available through the API.
-- Rate limits are per process. See [configuration and limits](DEPLOYMENT.md) for quotas, request limits and readiness checks.
+- SQLite limits are process-local. PostgreSQL quotas are shared across replicas. See [configuration and limits](DEPLOYMENT.md) for details.
 - Provider SDK calls and model availability require live verification. The inference deadline bounds the HTTP wait. A running SDK thread may finish later.
 - Screenshot capture and file lookup may reveal private data; they require local approval. No screen image is transmitted.
 
