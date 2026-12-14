@@ -6,6 +6,7 @@
 - Add a durable queue with per-device serialization, worker leases, session fencing and cross-instance socket handoff. Recover uncertain sends without replay.
 - Add the `Prefer: respond-async` contract and owner-scoped cancellation before the plan is persisted.
 - Add a verified SQLite-to-PostgreSQL importer, PostgreSQL backup and restore procedures, scalable Compose configuration and real PostgreSQL integration tests.
+- Initialize the PostgreSQL fixture's ephemeral JWT key before authentication imports; add a fresh-interpreter regression so tests do not depend on private configuration or earlier API tests.
 
 ## Unreleased — v2.3
 

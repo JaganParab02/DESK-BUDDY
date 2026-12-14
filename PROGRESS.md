@@ -1,5 +1,40 @@
 # DeskBuddy implementation record
 
+## v2.4 CI repair - 2026-12-14
+
+Inspected the clean `main` checkout at `d929580d5af6cfd1f905a270686c179ea69ae4ba`; its upstream is `origin/main`, and a read-only remote check confirmed the same commit. Reviewed SQLite migration 23 and PostgreSQL migration 24 before editing. Private configuration and databases were excluded from the verification checkout.
+
+### Actual Actions failure
+
+Retrieved the workflow at the failing commit, run metadata, job steps and logs for all three jobs in [DeskBuddy core tests run 48131837533, attempt 1](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/48131837533), the only run returned for this commit. The run started on 2026-12-08 at 18:34:33 UTC.
+
+- [PostgreSQL job 147709773879](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/48131837533/job/147709773879) installed dependencies and started its database successfully, then reported **8 setup errors and 2 opt-in benchmark skips**.
+- Each error followed `postgres` fixture -> `device_routes` -> `dependencies` -> `auth.SECRET_KEY = jwt_secret()`. The fixture assigned its ephemeral `JWT_SECRET_KEY` only after those imports. With no private `.env` or inherited key, the existing secret validation correctly raised `RuntimeError` before any PostgreSQL test body ran.
+- The core job passed **64 tests, with 10 PostgreSQL/benchmark skips**. Both dependency audits passed. There was no evidence of a migration, dependency-installation or PostgreSQL-service failure.
+
+### Targeted fix and regression
+
+Moved the fixture's existing random test-key assignment before application imports. Added a fresh-interpreter regression that blocks dotenv loading, clears inherited JWT/queue keys, uses an in-memory SQLite bootstrap engine, confirms missing-key validation still rejects startup, and then creates and tears down the real disposable PostgreSQL fixture. It verifies authentication captured the fixture key. This prevents earlier API imports or private configuration from masking the setup-order defect. The regression failed with the original import-order traceback before the fix and passed afterward.
+
+Only PostgreSQL test setup and regression coverage changed. Runtime authentication, ownership checks, the action allowlist, approval, session fencing, expiry, no-replay behavior, migrations and CI checks are unchanged. Architecture and roadmap behavior did not change; v3.0 work has not begun.
+
+### Verification
+
+Used Python 3.11.9 on Windows and a separate loopback-only PostgreSQL 17.4 cluster with matching native backup utilities. The original virtual environment referenced a missing Python installation, so declared development requirements were installed into a separate workspace environment. Tests ran in a tracked-files-only copy with a sanitized process environment, disposable databases, simulated agents and mocked inference. No private `.env`, database or live desktop was used.
+
+| Check | Actual result |
+|---|---|
+| Unmodified SQLite baseline, `python -m pytest -q --timeout=30 tests` | 64 passed, 10 PostgreSQL/benchmark skips in 21.05s. |
+| Unmodified PostgreSQL baseline, `python -m pytest -q --timeout=30 tests/test_postgres.py` | Reproduced the CI failure: 8 setup errors, 2 benchmark skips in 1.97s. |
+| New regression before the fix | 1 failed with the same missing-key import traceback; 10 deselected. |
+| Fixed SQLite suite, `python -m pytest -q --timeout=30 tests` | 64 passed, 11 PostgreSQL/benchmark skips in 21.74s. |
+| Fixed PostgreSQL suite, benchmarks enabled, `python -m pytest -q --timeout=30 tests/test_postgres.py` | 11 passed, no skips in 72.57s. Includes native backup/restore and both 40-request benchmarks, each with zero request errors. |
+| Combined full suite with PostgreSQL and benchmarks enabled, `python -m pytest -q --timeout=30 tests` | 75 passed, no failures or skips in 84.24s. |
+| Compilation and dependency consistency | `python -m compileall -q backend desktop_agent` and `python -m pip check` passed. |
+| Final review | Inspected the complete Git diff; `git diff --check` passed. All 59 tracked Python files match the tested copy. Only the PostgreSQL test file, this progress record and the changelog changed. |
+
+PostgreSQL runs set `DESKBUDDY_TEST_POSTGRES_URL` to the disposable cluster; benchmark runs also set `DESKBUDDY_BENCHMARK=1` and `DESKBUDDY_BENCHMARK_REQUESTS=40`. The per-test timeout remained 30 seconds. All per-test databases were removed and the disposable cluster was stopped after verification. Local verification uses Windows/PostgreSQL 17.4 rather than the hosted Ubuntu/PostgreSQL 17 Alpine environment. No new hosted run was triggered, and no commit, push or deployment was performed.
+
 ## v2.4 scalable backend
 
 Status is **complete for local review**. Branch `feature/v2.4-scalable-backend` starts at fetched `origin/main` commit `94804f91c23c1dcf67230d4636eee7b25635ba2a`. The original checkout was clean and the pre-edit test suite passed all 64 tests. Work is presented before commit or deployment.

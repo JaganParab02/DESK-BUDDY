@@ -26,11 +26,46 @@ class DisposableDatabase:
     key: str = field(repr=False)
 
 
+def test_fixture_bootstraps_without_private_configuration():
+    if not os.getenv("DESKBUDDY_TEST_POSTGRES_URL"):
+        pytest.skip("Set DESKBUDDY_TEST_POSTGRES_URL to a disposable PostgreSQL server")
+    # A fresh interpreter prevents earlier API tests from masking import order.
+    script = """
+import os
+import runpy
+from contextlib import closing
+from unittest.mock import patch
+import pytest
+
+os.environ.pop("JWT_SECRET_KEY", None)
+os.environ.pop("QUEUE_ENCRYPTION_KEY", None)
+os.environ["DATABASE_URL"] = "sqlite://"
+with patch("dotenv.load_dotenv", return_value=False):
+    from config import jwt_secret
+    with pytest.raises(RuntimeError):
+        jwt_secret()
+    fixture = runpy.run_path("tests/test_postgres.py")["postgres"]
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with closing(fixture.__wrapped__(monkeypatch)) as setup:
+            next(setup)
+            import auth
+            assert auth.SECRET_KEY == os.environ["JWT_SECRET_KEY"]
+            assert len(auth.SECRET_KEY) >= 32
+"""
+    result = subprocess.run([sys.executable, "-c", script],
+                            cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True, text=True, timeout=20,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.fixture
 def postgres(monkeypatch):
     url = os.getenv("DESKBUDDY_TEST_POSTGRES_URL")
     if not url:
         pytest.skip("Set DESKBUDDY_TEST_POSTGRES_URL to a disposable PostgreSQL server")
+    # auth validates and captures this key when device_routes imports it.
+    monkeypatch.setenv("JWT_SECRET_KEY", "ephemeral-postgres-fixture-" + secrets.token_urlsafe(48))
     import database
     import device_routes
     import pg_schema
@@ -49,7 +84,6 @@ def postgres(monkeypatch):
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(lambda _: pg_schema.migrate(engine), range(2)))
         monkeypatch.setenv("QUEUE_ENCRYPTION_KEY", key)
-        monkeypatch.setenv("JWT_SECRET_KEY", "ephemeral-postgres-fixture-" + secrets.token_urlsafe(48))
         cipher.cache_clear()
         monkeypatch.setattr(database, "engine", engine)
         factory = sessionmaker(engine, autoflush=False)
