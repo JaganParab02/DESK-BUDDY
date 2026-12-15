@@ -12,13 +12,13 @@ from fastapi import HTTPException
 
 import database
 import pg_queue
-from command_routes import plan_request
+from command_routes import resolve_plan
 from config import integer
 from logger import event, quiet_third_party
 from coordination_models import WorkerHeartbeat
 from pg_schema import validate
 from queue_crypto import cipher, reveal
-from schemas import APICommandRequest, NaturalLanguageRequest, WorkflowPlan
+from schemas import APICommandRequest, NaturalLanguageRequest, ReviewedPlan
 from workflow_service import execute_workflow
 
 CONCURRENCY = integer("WORKER_CONCURRENCY", 2, 1, 32)
@@ -43,10 +43,11 @@ async def run_job(ticket):
     try:
         request = reveal("submission", ticket.identity, ticket.request)
         natural = ticket.operation == "natural"
-        payload = (NaturalLanguageRequest if natural else APICommandRequest).model_validate(request)
+        payload = {"natural": NaturalLanguageRequest, "command": APICommandRequest, "scheduled": APICommandRequest,
+                   "reviewed": ReviewedPlan}[ticket.operation].model_validate(request)
         if not await asyncio.to_thread(pg_queue.preflight, ticket):
             raise HTTPException(409, "Device is offline")
-        plan = await plan_request(payload.text) if natural else WorkflowPlan(steps=[payload.command])
+        plan = await resolve_plan(payload)
         if renewal_lost.is_set():
             raise pg_queue.LostLease()
         await asyncio.to_thread(pg_queue.save_plan, ticket, plan)
@@ -67,7 +68,7 @@ async def run_job(ticket):
 
         body = await execute_workflow(plan, run_step, natural and payload.continue_on_error,
                                       workflow_id=ticket.identity)
-        details = {"code": 200, "body": body if natural else body["steps"][0]["result"]}
+        details = {"code": 200, "body": body["steps"][0]["result"] if isinstance(payload, APICommandRequest) else body}
     except pg_queue.LostLease:
         event("worker_lease_lost", level=logging.WARNING, worker_id=ticket.owner, workflow_id=ticket.identity)
         return
@@ -110,6 +111,8 @@ async def serve(stop, *, capacity=CONCURRENCY, owner=None):
             try:
                 if time.monotonic() - last_tick >= 1:
                     await asyncio.to_thread(pg_queue.heartbeat, owner)
+                    from assistant_schedule import tick
+                    await asyncio.to_thread(tick)
                     reaped = await asyncio.to_thread(pg_queue.sweep)
                     if reaped:
                         event("workflow_queue_reconciled", worker_id=owner, jobs=reaped)

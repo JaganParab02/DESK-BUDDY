@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import uuid
+from assistant_models import ASSISTANT_TABLES, migrate_assistant, validate_assistant
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ def validate(connection):
     if connection.scalars(text("SELECT version FROM deskbuddy_migrations ORDER BY version")).all() != [VERSION]:
         raise RuntimeError("PostgreSQL schema requires an explicit v2.4 migration")
     available = inspect(connection)
+    validate_assistant(connection)
     for model in CORE + COORDINATION:
         expected = {column.name for column in model.__table__.columns}
         if not available.has_table(model.__tablename__) or not expected <= {
@@ -49,14 +51,16 @@ def migrate(database=engine):
                 raise RuntimeError("Unversioned existing tables require operator review")
             Base.metadata.create_all(connection, tables=[model.__table__ for model in CORE + COORDINATION])
             connection.execute(text("INSERT INTO deskbuddy_migrations VALUES (:version)"), {"version": VERSION})
+        if versions in ([], [VERSION]):
+            migrate_assistant(connection)
         validate(connection)
         runtime = os.getenv("PG_RUNTIME_ROLE")
         if runtime:
             if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", runtime):
                 raise RuntimeError("PG_RUNTIME_ROLE must be a simple PostgreSQL role name")
-            names = ", ".join(model.__tablename__ for model in CORE + COORDINATION)
+            names = ", ".join(model.__tablename__ for model in CORE + COORDINATION + ASSISTANT_TABLES)
             connection.execute(text(f"GRANT USAGE ON SCHEMA public TO {runtime}"))
-            connection.execute(text(f"GRANT SELECT ON deskbuddy_migrations TO {runtime}"))
+            connection.execute(text(f"GRANT SELECT ON deskbuddy_migrations, assistant_migrations TO {runtime}"))
             connection.execute(text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {names} TO {runtime}"))
             connection.execute(text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {runtime}"))
 
@@ -68,7 +72,7 @@ def quiesce(db):
     db.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
     # Operators stop all processes first. These locks also drain transactions
     # already in flight before acquiring this exclusive cutover boundary.
-    names = ", ".join(model.__tablename__ for model in CORE + COORDINATION)
+    names = ", ".join(model.__tablename__ for model in CORE + COORDINATION + ASSISTANT_TABLES)
     db.execute(text(f"LOCK TABLE {names} IN ACCESS EXCLUSIVE MODE"))
     validate(db.connection())
 
@@ -93,12 +97,15 @@ def import_sqlite(source, database=engine, *, dry_run=False, maintenance_confirm
         if inspect_sqlite(sqlite) != 23:
             raise RuntimeError("SQLite source must be a verified schema-23 backup")
         quiesce(db)
-        for model in CORE + COORDINATION:
+        for model in CORE + COORDINATION + ASSISTANT_TABLES:
             if db.scalar(select(func.count()).select_from(model)):
                 raise RuntimeError("PostgreSQL destination must be empty")
         result = {}
-        for model in CORE:
+        existing = {row[0] for row in sqlite.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for model in CORE + ASSISTANT_TABLES:
             table = model.__table__
+            if model in ASSISTANT_TABLES and table.name not in existing:
+                continue
             names = tuple(column.name for column in table.columns)
             timestamp_columns = {column.name for column in table.columns if column.type.python_type is datetime}
             columns = ", ".join(names)
@@ -107,6 +114,9 @@ def import_sqlite(source, database=engine, *, dry_run=False, maintenance_confirm
                 records = []
                 for row in batch:
                     record = dict(zip(names, row))
+                    for column in table.columns:
+                        if column.type.python_type is bool and record[column.name] is not None:
+                            record[column.name] = bool(record[column.name])
                     for key in timestamp_columns:
                         if record[key] is not None:
                             record[key] = datetime.fromisoformat(record[key])
@@ -147,6 +157,8 @@ def reset_restored(database=engine):
         quiesce(db)
         for model in COORDINATION:
             db.execute(model.__table__.delete())
+        db.execute(text("UPDATE memory_settings SET enabled = false"))
+        db.execute(text("UPDATE assistant_schedules SET state = 'paused' WHERE state = 'active'"))
         for user in db.scalars(select(User)).yield_per(256):
             user.token_version = uuid.uuid4().hex
         stamp = db_now(db)

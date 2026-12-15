@@ -15,7 +15,7 @@ class GroqProvider(BaseLLMProvider):
         try:
             response = self.client.chat.completions.create(model=model, messages=[
                 {"role":"system", "content":system_prompt},
-                {"role":"user", "content":user_prompt}], temperature=temperature)
+                {"role":"user", "content":user_prompt}], temperature=temperature, max_completion_tokens=1024)
             return response.choices[0].message.content
         except Exception:
             raise ProviderConnectionError("Groq request failed") from None

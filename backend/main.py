@@ -27,6 +27,10 @@ from protection import RequestProtection, snapshot
 from websocket_manager import manager
 from workflow_routes import router as history_router
 from workflow_store import recover
+from assistant_service import router as assistant_router
+from assistant_tools import router as tools_router
+from assistant_memory import router as memory_router
+from assistant_schedule import router as schedule_router, local_clock
 
 
 def startup():
@@ -63,6 +67,7 @@ async def lifespan(app: FastAPI):
     app.state.ready = True
     gateway_task = None
     shared = distributed(engine)
+    clock_task = None if shared else asyncio.create_task(local_clock())
     if shared and service_role() in {"all", "gateway"}:
         from pg_gateway import gateway
         gateway_task = asyncio.create_task(gateway.pump())
@@ -71,6 +76,9 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         app.state.ready = False
+        if clock_task:
+            clock_task.cancel()
+            await asyncio.gather(clock_task, return_exceptions=True)
         if gateway_task is not None:
             gateway_task.cancel()
             await asyncio.gather(gateway_task, return_exceptions=True)
@@ -80,7 +88,7 @@ async def lifespan(app: FastAPI):
 
 static_dir = BASE_DIR / "static"
 local_docs = all((static_dir / name).is_file() for name in ("swagger-ui-bundle.js", "swagger-ui.css"))
-app = FastAPI(title="DeskBuddy API", version="2.4.0", lifespan=lifespan, debug=False,
+app = FastAPI(title="DeskBuddy API", version="3.0.0", lifespan=lifespan, debug=False,
               docs_url=None if local_docs or settings.production else "/docs",
               redoc_url=None if settings.production else "/redoc",
               openapi_url=None if settings.production else "/openapi.json")
@@ -99,10 +107,14 @@ if service_role() != "gateway":
     app.include_router(auth_router)
     app.include_router(device_router)
     app.include_router(history_router)
+    app.include_router(assistant_router)
+    app.include_router(tools_router)
+    app.include_router(memory_router)
+    app.include_router(schedule_router)
 
 if settings.origins:
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.origins),
-                       allow_methods=["GET", "POST", "DELETE"],
+                       allow_methods=["GET", "POST", "PUT", "DELETE"],
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "Prefer"],
                        expose_headers=["X-Request-ID", "X-Workflow-ID", "Retry-After",
                                        "Location", "Preference-Applied"])

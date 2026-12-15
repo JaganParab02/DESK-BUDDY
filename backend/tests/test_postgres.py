@@ -98,6 +98,37 @@ def postgres(monkeypatch):
         admin.dispose()
 
 
+def test_assistant_scheduler_contention_restart_and_revocation(postgres):
+    import database
+    from assistant_schedule import Specification, assign, tick
+    from assistant_models import Occurrence, Schedule
+    from models import User
+    seed()
+    with database.SessionLocal.begin() as db:
+        user = db.get(User, 17)
+        stamp = database.db_now(db)
+        row = Schedule(user_id=user.id)
+        spec = Specification(kind="desktop", label="Check device", device_id="DEV_FIXTURE",
+                             command={"action":"get_system_status"}, zone="UTC",
+                             start=(stamp + timedelta(days=1)).isoformat(), recurrence="daily", count=3)
+        assign(db, row, user, spec)
+        row.next_at = stamp
+        db.add(row)
+        db.flush()
+        identity = row.id
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda _: tick(), range(2)))
+    tick()
+    with database.SessionLocal.begin() as db:
+        assert db.scalars(select(Occurrence.outcome)).all() == ["approval_requested"]
+        db.get(User, 17).token_version = "changed"
+        db.get(Schedule, identity).next_at = database.db_now(db)
+    tick()
+    with database.SessionLocal() as db:
+        assert db.get(Schedule, identity).state == "paused"
+        assert set(db.scalars(select(Occurrence.outcome))) == {"authorization_expired","approval_requested"}
+
+
 def seed():
     import database
     from device_credentials import hash_device_token
@@ -306,6 +337,7 @@ def test_import_and_postgres_restore(postgres, tmp_path):
               VALUES (52,42,'DEV_IMPORT','{"action":"get_system_status"}','pending');
             INSERT INTO workflow_steps(id,workflow_id,sequence,action,status,request_id,log_id)
               VALUES (43,'flow',1,'get_system_status','dispatching','pending-marker',52);
+            INSERT INTO memory_settings(user_id,enabled,retention_days) VALUES (42,1,30);
         """)
     assert pg_schema.import_sqlite(source, engine, dry_run=True)["users"] == 1
     with engine.connect() as conn:
@@ -316,6 +348,7 @@ def test_import_and_postgres_restore(postgres, tmp_path):
     with engine.begin() as conn:
         assert conn.scalar(text("SELECT status FROM workflows WHERE id='flow'")) == "outcome_unknown"
         assert conn.scalar(text("SELECT token_version FROM users WHERE id=42")) == "old-version"
+        assert conn.scalar(text("SELECT enabled FROM memory_settings WHERE user_id=42")) is True
         assert conn.scalar(User.__table__.insert().values(username="new", email="new@example.com",
                            hashed_password="synthetic").returning(User.id)) == 43
     with pytest.raises(RuntimeError, match="empty"):
@@ -323,6 +356,7 @@ def test_import_and_postgres_restore(postgres, tmp_path):
     pg_schema.reset_restored(engine)
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT token_version FROM users WHERE id=42")) != "old-version"
+        assert conn.scalar(text("SELECT enabled FROM memory_settings WHERE user_id=42")) is False
         assert conn.scalar(text("SELECT revoked_at IS NOT NULL FROM devices WHERE id=23"))
         assert conn.scalar(text("SELECT status FROM workflows WHERE id='flow'")) == "outcome_unknown"
 

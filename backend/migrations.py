@@ -1,6 +1,7 @@
 """Additive SQLite migrations, run before reconciliation and request handling."""
 from sqlalchemy import text
 from database import Base
+from assistant_models import migrate_assistant
 from models import User, Device, CommandLog, Workflow, WorkflowStep
 
 SCHEMA_VERSION = 23
@@ -52,3 +53,4 @@ def migrate(engine):
             raise RuntimeError("Unsupported workflow schema version")
         if not (has_column(conn, "users", "token_version") and has_column(conn, "devices", "revoked_at")):
             raise RuntimeError("Missing credential lifecycle columns")
+        migrate_assistant(conn)

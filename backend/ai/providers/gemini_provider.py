@@ -14,7 +14,7 @@ class GeminiProvider(BaseLLMProvider):
     def generate(self, system_prompt, user_prompt, model, temperature=0.2):
         try:
             generator = genai.GenerativeModel(model_name=model, system_instruction=system_prompt,
-                generation_config={"temperature":temperature})
+                generation_config={"temperature":temperature, "max_output_tokens":1024})
             response = generator.generate_content(user_prompt, request_options={"timeout":12.0})
             return response.text
         except Exception:

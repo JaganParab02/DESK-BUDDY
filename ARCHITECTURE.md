@@ -1,4 +1,16 @@
-# DeskBuddy v2.4 architecture
+# DeskBuddy architecture
+
+## v3.0 assistant
+
+The authenticated assistant resources run on the API role. Conversation tokens bind an independent conversation ID, selected device, recent intent and action types, turn count and optional workflow reference to an owner and credential version. Tokens expire after 30 minutes. Clients may supply a bounded recent-message window. A separate, five-minute signed result projection can carry numeric available RAM from a confirmed status response. Database history contains action and outcome metadata.
+
+The conversation service handles common device references and explicit memory requests locally. Other turns use one bounded provider call with a strict reply schema. Utility selections are restricted to three read-only handlers. A desktop proposal contains at most five validated steps. The review endpoint feeds those steps through the existing reservation, fencing, session correlation and local approval machinery. Independent execution authorization remains with the authenticated API and desktop agent.
+
+Memory policy, approved and pending notes, schedules and occurrences use four relational tables in assistant schema 30. Scope and expiry are applied before ranking. The ranking uses term overlap, optional cosine similarity over local averaged word vectors, importance and update time. A maximum of eight matching notes is returned from at most 256 records per user. Vector caches contain the operator vocabulary only. The worker prunes expired rows. Disabling retrieval leaves the owner able to export or erase their data.
+
+SQLite serializes schedule ticks with a writer transaction. PostgreSQL workers claim batches of due schedule rows using row locks and `SKIP LOCKED`. Each transaction records an occurrence and advances the schedule together. A unique schedule/time pair fences duplicates. Calendar arithmetic anchors to the original wall time, clamps month ends, selects the first repeated local time and moves a nonexistent time forward across a DST gap. Each tick coalesces overdue repetitions. A desktop occurrence is eligible for explicit submission for five minutes. Submission reserves it before crossing the workflow boundary, so a crash at that point may leave a reserved occurrence with no workflow. Inspect workflow history after interruption.
+
+## v2.4 execution foundation
 
 SQLite remains the single-process path for local use. PostgreSQL schema 24 supports independently replicated HTTP API processes, WebSocket gateways, and workflow workers. Each role uses the same application image. PostgreSQL owns the job queue, session leases, request quotas, credential state, and workflow history. Redis and a message broker would add another consistency boundary without replacing any of those durable writes in the current design.
 

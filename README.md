@@ -6,6 +6,31 @@ DeskBuddy is a Python prototype for interacting with your own registered compute
 
 ## Architecture
 
+### v3.0 assistant API
+
+All assistant endpoints require a current user bearer token. The development OpenAPI document describes request schemas. Render assistant answers as plain text. Keep continuation and result tokens private and send them in request bodies.
+
+| Client operation | Endpoint and contract |
+|---|---|
+| Start or continue a conversation | `POST /assistant/turn` with `message`, optional `device_id`, previous `context`, and up to six client-selected `recent_messages` (2,400 characters total). The response includes `conversation_id`, a new context token, intent, answer, summary and any proposed plan or schedule. Keep a separate token per conversation. |
+| Review and submit a desktop plan | Display the device and every typed step. On user confirmation, `POST /assistant/plans/submit` with `{"device_id":"…","plan":{"steps":[{"action":"get_system_status"}]}}` and a stable `Idempotency-Key` for that submission. The synchronous reply includes workflow status and may include a five-minute `result_context` for a follow-up about available RAM. PostgreSQL also supports `Prefer: respond-async`. Use the workflow ID with `GET /workflows/{id}` to track progress. |
+| Discover and invoke typed tools | `GET /assistant/tools` returns input and output schemas, side effects, permissions, approvals and deadlines. `POST /assistant/tools/{name}` accepts the typed arguments as its body. Results use a `result` envelope. Desktop tools return reviewable plans. |
+| Configure memory | `GET` or `PUT /assistant/memory/settings` with `enabled` and `retention_days` (1–365). Defaults are disabled and 30 days. |
+| Manage notes | `POST /assistant/memory` with `category`, `value` and optional `importance` (1–5). `GET` lists, `PUT /{id}` edits, `DELETE /{id}` erases one, and `DELETE /assistant/memory` clears all. `GET /assistant/memory/export` returns active notes and proposals. |
+| Retrieve and review | Under `/assistant/memory`, `POST /search` accepts `{"text":"browser"}`. `POST /proposals` accepts a note, and `POST /proposals/workflows/{workflow_id}` proposes a terminal workflow summary. List pending entries with the memory list. `POST /{id}/accept` accepts and `DELETE /{id}` rejects. |
+| Manage schedules | `GET` and `POST /assistant/schedules` list and create. `PUT /{id}` replaces the specification, `POST /{id}/pause` and `/resume` change its state, and `DELETE /{id}` cancels it. Paths are relative to the schedules collection. |
+| Read due tasks | Poll `GET /assistant/schedules/{id}/history`. A workflow review includes the count of pending workflows at the due time. To submit an eligible desktop proposal, explicitly call `POST /assistant/schedules/{id}/occurrences/{occurrence}/submit`. The desktop agent prompts locally. |
+
+A weekly reminder body can look like this:
+
+```json
+{"kind":"reminder","label":"Review pending workflows","start":"2027-01-04T09:00","zone":"Asia/Kolkata","recurrence":"weekly","interval":1,"count":12}
+```
+
+Use a future local start time and an IANA zone. Supported kinds are `reminder`, `workflow_review` and `desktop`. Desktop specifications also require an owned device and an allowlisted command. Repetition ends after the specified count, including missed occurrences.
+
+Memory labels are user-selected preferences, facts, corrections, decisions, routines or project information. Use the dedicated schedule specification to store future task inputs. Each turn controls disclosure of retrieved notes through `share_relevant_memories`, which defaults to false. The configured provider receives the current message and any recent messages the client explicitly supplies. A client that retains transcripts or exports must offer its own deletion controls.
+
 ```mermaid
 flowchart TD
     Client[Authenticated REST client] --> API[FastAPI routes]

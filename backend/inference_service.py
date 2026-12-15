@@ -14,15 +14,23 @@ class InferenceService:
         self._slots = asyncio.Semaphore(max_concurrency)
 
     async def plan(self, text: str, timeout: float = settings.inference_timeout) -> WorkflowPlan:
+        def parse():
+            from ai.command_parser import CommandParser
+            return WorkflowPlan.model_validate(CommandParser().parse_command(text))
+        return await self.run(parse, timeout)
+
+    async def conversation(self, instruction, message):
+        def generate():
+            from ai.llm_manager import LLMManager
+            return LLMManager().generate_response(instruction, message)
+        return await self.run(generate, settings.inference_timeout)
+
+    async def run(self, function, timeout):
         try:
             await asyncio.wait_for(self._slots.acquire(), timeout=1)
         except asyncio.TimeoutError as exc:
             raise InferenceBusy() from exc
-        def parse():
-            # Import lazily so unused AI providers cannot break structured commands at startup.
-            from ai.command_parser import CommandParser
-            return WorkflowPlan.model_validate(CommandParser().parse_command(text))
-        task = asyncio.create_task(asyncio.to_thread(parse))
+        task = asyncio.create_task(asyncio.to_thread(function))
         def done(t):
             self._slots.release()
             if not t.cancelled():

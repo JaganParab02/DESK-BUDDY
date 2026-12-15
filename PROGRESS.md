@@ -1,5 +1,32 @@
 # DeskBuddy implementation record
 
+## DeskBuddy v3.0 local release review — 2026-12-15
+
+Branch `feature/v3.0-intelligent-assistant` started from a clean checkout of remotely verified `049f45cc875980c780662586e7e5d327aa3b15c9`. Both the original run and release verification used Python 3.11.9, disposable SQLite databases, a loopback PostgreSQL 17.4 cluster, simulated agents and mocked inference.
+
+| Milestone | Implemented behavior |
+|---|---|
+| 3.0.1 Conversation | Independent signed continuations, bounded caller-supplied recent messages, intent and action summaries, device clarification, one structured provider request per turn and signed status follow-ups. |
+| 3.0.2 Memory | Owner-scoped policies, reviewed proposals, explicit episodic workflow summaries, bounded retrieval, edit, deletion, export and expiry. Keyword retrieval is available on both databases. An operator-supplied word-vector vocabulary enables offline semantic similarity. |
+| 3.0.3 Planning and tools | Nineteen typed tools across four categories. Read-only utility selection validates model arguments. Reviewed one-to-five-step desktop plans use the durable workflow engine and require an idempotency key. |
+| 3.0.4 Scheduling | Bounded interval and calendar recurrence, timezone conversion, durable deduplication and due-time authorization. History records reminders, workflow counts, desktop proposals and linked workflow outcomes. PostgreSQL workers coordinate ticks; the SQLite process runs a local clock. |
+| 3.0.5 Personalization | Local preference recall and approved app selection. Explicit preferred-device requests resolve within the caller's active enrollments. Per-turn consent controls disclosure of retrieved notes and response preferences to the configured provider. |
+| 3.0.6 Release verification | Assistant migration 30 is additive alongside the existing core ledger. Backup inspection, SQLite transfer and PostgreSQL restore cover assistant data. Restore disables retrieval and pauses active schedules. The README documents the authenticated client contract. |
+
+### Evaluation record
+
+Final combined run on the reviewed working tree: **85 passed, zero failures or skips in 82.74 seconds**, with the 30-second per-test timeout. Both 32-request simulated benchmarks reported zero errors. Both Python trees compiled, dependency consistency and Git whitespace checks passed, and OpenAPI generation verified authentication on all 17 assistant paths. The feature branch is uncommitted. Hosted v3.0 CI and live provider/device testing have not run.
+
+The unchanged v2.4 combined baseline passed **75 tests in 83.12 seconds**. The final suite adds nine assistant API evaluations and a PostgreSQL contention/restart/revocation test. The latter runs two scheduler ticks concurrently and checks a subsequent restart tick against the same occurrence. The backup/import drill also checks transfer of the opt-in policy and its reset on restore.
+
+The assistant evaluations cover pending versus approved memory, cross-account access, local vector relevance, deletion and expiry, provider-sharing consent, conversation isolation, device clarification, preference recall, malformed model proposals, multi-step review, utility selection and validation, terminal denial, bounded result follow-ups, month-end/DST behavior, and a consumed scheduled proposal after an offline submission. Run from `backend/` using `python -m pytest -q --timeout=30 tests` with `DESKBUDDY_TEST_POSTGRES_URL` pointing at a disposable database and `DESKBUDDY_BENCHMARK=1`. CI runs the PostgreSQL module independently as well. Intermediate testing caught an assertion that compared a normalized app preference with a differently cased spelling. Two benchmark replicas failed startup in an intermediate working tree; subsequent combined runs completed both benchmark configurations.
+
+### Security and operational limits
+
+Reviewed the model-output boundary, tool selection, memory owner scoping, consent before provider disclosure, schema privileges, admission to desktop dispatch, stale credentials and one-shot schedule submission. Signed context tokens are readable by their holder and expire. Client-selected messages are sent to the configured provider. Client transcripts, provider copies and exports require their own lifecycle controls. Schedule specifications contain the inputs the user chose to schedule; restrict database and backup access. Memory label checks can reject recognizable credential forms, but cannot identify every possible secret in a user-authored label.
+
+The reminder interface is a polled inbox. A crash after reserving an occurrence may prevent delivery; the associated history can show a reservation without a workflow. The deterministic evaluation measures the tested contracts. Live model quality, production upgrade/restore, a real Windows approval rehearsal and v4.0 client UX remain external verification items.
+
 ## v2.4 CI repair - 2026-12-14
 
 Inspected the clean `main` checkout at `d929580d5af6cfd1f905a270686c179ea69ae4ba`; its upstream is `origin/main`, and a read-only remote check confirmed the same commit. Reviewed SQLite migration 23 and PostgreSQL migration 24 before editing. Private configuration and databases were excluded from the verification checkout.

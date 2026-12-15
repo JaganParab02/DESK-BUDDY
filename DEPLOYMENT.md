@@ -1,5 +1,13 @@
 # DeskBuddy deployment and recovery
 
+## v3.0 upgrade and operations
+
+Keep a verified pre-upgrade snapshot. Stop the old API, gateways and workers before switching versions. SQLite initializes assistant schema 30 during startup. For PostgreSQL, run the existing offline `python -m pg_schema migrate` command with the migration role and configured runtime role before starting all processes on the new version. The assistant has a separate version ledger alongside SQLite core schema 23 or PostgreSQL core schema 24. Roll back using the pre-upgrade snapshot. Keep newer data separately for reconciliation.
+
+The configured provider and model variables apply to conversation and planning. Local ranking works out of the box. To add semantic matching, set `ASSISTANT_WORD_VECTORS` to a trusted local UTF-8 JSON object mapping lower-case words to equal-length numeric vectors. Limits are 8 MB, 50,000 words and 300 dimensions. Restart after replacing the vocabulary. Secure schedule data, memory exports and backups with filesystem permissions, encrypted storage and an explicit backup expiry policy.
+
+Deleting a note removes it from active retrieval. Previously exported data, client-held conversation context, copies already sent with consent and older snapshots have their own lifetimes. Restore resets credentials, disables persistent memory retrieval and pauses active schedules. Review saved data and remove entries deleted since the snapshot before enabling memory again. Reauthorize schedules with a new specification after restoring. Reminders and proposals appear in the authenticated history API; polling clients provide notification delivery.
+
 ## PostgreSQL deployment for v2.4
 
 Use PostgreSQL 16 or newer and Python 3.11 or newer. For a local process deployment, set `DATABASE_URL` to a PostgreSQL URL, provide credentials through a private environment or libpq configuration, and run `python -m pg_schema migrate` from `backend/`. Run `python -m worker` independently, then start `python -m serve`. The default ASGI role serves both HTTP and WebSockets. Select `DESKBUDDY_ROLE=api` or `gateway` to split them. Use a verified PostgreSQL TLS configuration for remote database traffic. SQLite retains its prior single-process deployment below.

@@ -55,6 +55,11 @@ class APICommandRequest(StrictModel):
 class WorkflowPlan(StrictModel):
     steps: Annotated[list[CommandRequest], Field(min_length=1, max_length=5)]
 
+
+class ReviewedPlan(StrictModel):
+    device_id: DeviceId
+    plan: WorkflowPlan
+
 class NaturalLanguageRequest(StrictModel):
     device_id: DeviceId
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]

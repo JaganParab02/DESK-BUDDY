@@ -35,6 +35,17 @@ def inspect(connection):
         if not fields <= {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}:
             raise ValueError("Database is missing expected DeskBuddy columns")
     ledger = [row[0] for row in connection.execute("SELECT version FROM deskbuddy_migrations ORDER BY version")]
+    from assistant_models import ASSISTANT_TABLES
+    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "assistant_migrations" in tables or any(m.__tablename__ in tables for m in ASSISTANT_TABLES):
+        if "assistant_migrations" not in tables or connection.execute(
+                "SELECT version FROM assistant_migrations").fetchall() != [(30,)]:
+            raise ValueError("Unsupported assistant migration history")
+        for model in ASSISTANT_TABLES:
+            table = model.__table__
+            if not {c.name for c in table.columns} <= {
+                    row[1] for row in connection.execute(f"PRAGMA table_info({table.name})")}:
+                raise ValueError("Incomplete assistant backup")
     if ledger not in ([22], [22, SCHEMA_VERSION]):
         raise ValueError("Unsupported DeskBuddy migration history")
     if ledger[-1] == SCHEMA_VERSION:
@@ -134,6 +145,8 @@ def restore(source, target, *, rollback_v22=False):
                 else:
                     db.execute("UPDATE users SET token_version = lower(hex(randomblob(16)))")
                     db.execute("UPDATE devices SET revoked_at = coalesce(revoked_at, datetime('now'))")
+                    db.execute("UPDATE memory_settings SET enabled = 0")
+                    db.execute("UPDATE assistant_schedules SET state = 'paused' WHERE state = 'active'")
             inspect(db)
         publish(stage, target)
 

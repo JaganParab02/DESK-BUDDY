@@ -11,7 +11,7 @@ class OllamaProvider(BaseLLMProvider):
         try:
             response = self.client.chat(model=model, messages=[
                 {"role":"system", "content":system_prompt},
-                {"role":"user", "content":user_prompt}], options={"temperature":temperature})
+                {"role":"user", "content":user_prompt}], options={"temperature":temperature, "num_predict":1024})
             return response["message"]["content"]
         except Exception:
             raise ProviderConnectionError("Ollama request failed") from None

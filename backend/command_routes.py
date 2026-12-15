@@ -10,7 +10,7 @@ import database
 import pg_queue
 from models import User
 from dependencies import get_current_user
-from schemas import APICommandRequest, NaturalLanguageRequest, WorkflowPlan
+from schemas import APICommandRequest, NaturalLanguageRequest, ReviewedPlan, WorkflowPlan
 import workflow_store as store
 from websocket_manager import manager
 from command_service import owns_device, authenticate_device, update_presence
@@ -176,10 +176,7 @@ async def submit(payload, user_id, key, operation, prefer=None):
         if session is None:
             raise HTTPException(409, "Device is offline")
         natural = isinstance(payload, NaturalLanguageRequest)
-        if natural:
-            plan = await plan_request(payload.text)
-        else:
-            plan = WorkflowPlan(steps=[payload.command])
+        plan = await resolve_plan(payload)
         if not await asyncio.to_thread(owns_device, user_id, device_id):
             raise HTTPException(403, "Device not found or not owned by user")
         if manager.active_connections.get(device_id) is not session:
@@ -199,7 +196,7 @@ async def submit(payload, user_id, key, operation, prefer=None):
 
         response = await execute_workflow(plan, execute_step, natural and payload.continue_on_error,
                                           workflow_id=identity)
-        if not natural:
+        if isinstance(payload, APICommandRequest):
             response = response["steps"][0]["result"]
         return {**response, "workflow_id": identity, "workflow_status": status}
     except HTTPException as exc:
@@ -218,6 +215,24 @@ async def submit(payload, user_id, key, operation, prefer=None):
         raise HTTPException(503, "Workflow interrupted; check history", headers={"X-Workflow-ID": identity}) from None
     finally:
         count("active_workflows", -1)
+
+
+async def resolve_plan(payload):
+    if isinstance(payload, ReviewedPlan):
+        return payload.plan
+    if isinstance(payload, NaturalLanguageRequest):
+        return await plan_request(payload.text)
+    return WorkflowPlan(steps=[payload.command])
+
+
+@router.post("/assistant/plans/submit")
+async def submit_reviewed(payload: ReviewedPlan, current_user: User = Depends(get_current_user),
+                          key: str | None = KeyHeader, prefer: str | None = PreferHeader):
+    if not key:
+        raise HTTPException(422, "Idempotency-Key required")
+    from assistant_receipts import issue
+    response = await submit(payload, current_user.id, key, "reviewed", prefer)
+    return issue(current_user, payload.device_id, response)
 
 
 async def plan_request(prompt):

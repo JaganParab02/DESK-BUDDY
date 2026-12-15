@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v3.0
+
+- Add authenticated conversations, signed context and result follow-ups, a typed tool catalog and reviewed multi-step workflow submission.
+- Add opt-in memory, owner review and export, retention controls, preferences and optional offline semantic matching.
+- Add bounded calendar schedules and durable occurrence history on SQLite and PostgreSQL. Due desktop proposals require explicit submission and local approval.
+- Add assistant schema 30, SQLite import support, restore controls and deterministic assistant evaluations.
+
 ## Unreleased — v2.4
 
 - Add a PostgreSQL backend with controlled schema 24 migration, shared rate limits and runtime roles for HTTP, gateways and workers. Keep the SQLite development path.
