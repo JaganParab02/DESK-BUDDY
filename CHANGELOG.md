@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.1 frontend foundation
+
+- Add a responsive web workspace with sign-in, policy-aware registration, account-wide sign-out, session expiry and backend readiness.
+- Add a typed OpenAPI client, accessible UI components, browser tests and a web CI job.
+- Add public `GET /auth/policy` and authenticated `GET /auth/me`. Database schemas stay at their v3.0 revisions.
+
 ## Unreleased — v3.0
 
 - Add authenticated conversations, signed context and result follow-ups, a typed tool catalog and reviewed multi-step workflow submission.

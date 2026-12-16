@@ -1,5 +1,13 @@
 # DeskBuddy architecture
 
+## v4.1 web workspace
+
+The Vite application in `web/` uses React Router for public authentication routes and the protected workspace. The browser sends OAuth form data to the existing login endpoint and verifies the returned identity through `GET /auth/me`. The server enforces registration policy, expiry and credential revocation. The access token lives in a client instance for the lifetime of the tab. Reloading requires sign-in. A session change aborts outstanding requests, drops the token and unmounts account state. The appearance preference is the only persistent browser value.
+
+`web/src/api/schema.ts` is generated from FastAPI's OpenAPI document. The client accepts typed operations and JSON inputs, encodes path and pagination parameters, carries correlation and idempotency headers, and bounds requests to 12 seconds. Each mutation gets one submission attempt. The home screen checks readiness and account access on entry, every 30 seconds and on user request.
+
+Semantic CSS variables supply the dark, light and system palettes. Native inputs, disclosure menus and modal dialogs supply keyboard behavior. Component-local server state is sufficient for the two read-only home resources and avoids a persistent account cache. The development server proxies the same-origin `/api` prefix to the API role. A production static host needs SPA fallback, HTTPS and an API reverse proxy. See the [web review guide](docs/WEB_SETUP.md).
+
 ## v3.0 assistant
 
 The authenticated assistant resources run on the API role. Conversation tokens bind an independent conversation ID, selected device, recent intent and action types, turn count and optional workflow reference to an owner and credential version. Tokens expire after 30 minutes. Clients may supply a bounded recent-message window. A separate, five-minute signed result projection can carry numeric available RAM from a confirmed status response. Database history contains action and outcome metadata.

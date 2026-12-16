@@ -39,6 +39,25 @@ def register_login(client, name):
     return {"Authorization":"Bearer " + response.json()["access_token"]}
 
 
+def test_web_policy_and_account_scope(api, monkeypatch):
+    from dataclasses import replace
+    import auth_routes
+
+    assert api.get("/auth/policy").json() == {"registration_open": True}
+    assert api.get("/auth/me").status_code == 401
+    first = register_login(api, "webfirst")
+    second = register_login(api, "websecond")
+    for name, headers in (("webfirst", first), ("websecond", second)):
+        assert api.get("/auth/me", headers=headers).json() == {"username": name}
+    assert api.post("/auth/logout", headers=first).status_code == 204
+    assert api.get("/auth/me", headers=first).status_code == 401
+    assert api.get("/auth/me", headers=second).status_code == 200
+    monkeypatch.setattr(auth_routes, "settings", replace(auth_routes.settings, registration_open=False))
+    assert api.get("/auth/policy").json() == {"registration_open": False}
+    assert api.post("/auth/register", json={"username": "closed", "email": "closed@example.com",
+                                            "password": "test-password-123"}).status_code == 403
+
+
 def test_full_api_flow(api):
     assert api.get("/health").status_code == 200
     owner = register_login(api,"owner")

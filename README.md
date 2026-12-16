@@ -6,6 +6,8 @@ DeskBuddy is a Python prototype for interacting with your own registered compute
 
 ## Architecture
 
+The v4.1 web workspace provides sign-in, registration when enabled, session details and a live connection check. See the [web review guide](docs/WEB_SETUP.md) for a disposable local setup, browser checks and screenshots.
+
 ### v3.0 assistant API
 
 All assistant endpoints require a current user bearer token. The development OpenAPI document describes request schemas. Render assistant answers as plain text. Keep continuation and result tokens private and send them in request bodies.

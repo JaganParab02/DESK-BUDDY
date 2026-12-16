@@ -10,7 +10,7 @@ from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from database import get_db
 from models import User
-from schemas import UserCreate, TokenResponse
+from schemas import UserCreate, TokenResponse, StrictModel
 from auth import get_password_hash, verify_password, create_access_token, pwd_context
 from config import settings
 from dependencies import get_current_user
@@ -18,6 +18,24 @@ from logger import event
 from protection import check_limit
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+class RegistrationPolicy(StrictModel):
+    registration_open: bool
+
+
+class Account(StrictModel):
+    username: str
+
+
+@router.get("/policy", response_model=RegistrationPolicy)
+def registration_policy():
+    return RegistrationPolicy(registration_open=settings.registration_open)
+
+
+@router.get("/me", response_model=Account)
+def my_account(user: User = Depends(get_current_user)):
+    return Account(username=user.username)
 
 @router.post("/register", response_model=dict, status_code=201)
 def register_user(user: UserCreate, db: Session = Depends(get_db)):

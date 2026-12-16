@@ -6,6 +6,11 @@ __pycache__/
 # Virtual Environment
 venv/
 .venv/
+web/node_modules/
+web/dist/
+web/test-results/
+web/.env.*
+!web/.env.example
 
 # Environment Variables (contains API keys)
 .env

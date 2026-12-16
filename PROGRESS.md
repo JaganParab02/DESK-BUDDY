@@ -1,5 +1,25 @@
 # DeskBuddy implementation record
 
+## DeskBuddy v4.1 frontend foundation — 2026-12-16
+
+The clean v4 feature branch started at `14b192127a1c6dc2c42622c9de36e6f2977e66fb`, matching local and remote main. The v3.0 baseline passed 85 tests in 102.88 seconds with both PostgreSQL benchmarks enabled. [Baseline GitHub Actions run](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/49554376608)
+
+The browser workspace implements policy-aware registration, sign-in, session expiry, account-wide sign-out, protected routing and a home screen with live backend readiness. Other navigation destinations identify their planned milestones. React, React Router and Lucide are runtime dependencies. Vite, TypeScript, ESLint, Prettier, Vitest, Playwright, axe and openapi-typescript provide the toolchain. The generated contract and npm lockfile are included. [Architecture](ARCHITECTURE.md) · [Startup, test commands and screenshots](docs/WEB_SETUP.md)
+
+Two read endpoints expose the configured registration policy and the current user's username. Database revisions remain SQLite 23, PostgreSQL 24 and assistant 30. The client keeps bearer tokens in memory and aborts requests from an earlier session. The first live browser run exposed an invalid receiver for the browser fetch function. Wrapping the call fixed sign-in and policy discovery. The integration tests exercise real account creation, revocation and account switching against a disposable backend.
+
+| Local verification | Result |
+|---|---|
+| Python compilation and full backend regression | Both Python trees compiled. The initial 86 tests passed in 93.24 seconds. The final pre-push run passed all 86 in 97.28 seconds with SQLite, PostgreSQL 17.4, assistant evaluations and both benchmarks. Zero failures or skips. Both final 32-request benchmark cases reported zero errors. |
+| Clean dependency installation | `npm ci --no-fund` installed 179 packages and audited 180 with zero reported vulnerabilities. |
+| Contract and static checks | Regeneration produced the same schema hash. Formatting, lint and strict type checking passed. |
+| Client and browser tests | 15 Vitest cases and 4 Playwright tests passed, zero failures or skips. Headless Edge verified deadline expiry, closed registration, live authentication, invalid credentials, account clearing, keyboard dialogs, mobile layout, backend errors and server revocation. Selected WCAG checks passed on dark and light authentication and home screens. |
+| Production build | Vite generated the static bundle. Rollup reported two ignored React Router client directives. |
+
+Python verification used `python -m compileall -q backend desktop_agent` and, from `backend/`, `python -m pytest -q --timeout=30 --tb=short --show-capture=no tests` with dotenv disabled, `DATABASE_URL=sqlite://`, a disposable PostgreSQL URL and `DESKBUDDY_BENCHMARK=1`. Browser verification used synthetic accounts and captured the actual local screens. Human interaction with a deployed site, live desktop/provider behavior and production migration rehearsals remain operational checks.
+
+**Release checkpoint at pre-push review.** Implemented and tested locally. The owner authorized the feature-branch push. The commit, remote ref and hosted CI result are verifiable through [feature-branch Actions](https://github.com/JaganParab02/DESK-BUDDY/actions?query=branch%3Afeature%2Fv4.0-complete-ecosystem). Merge, deployment and v4.2 remain pending separate approval.
+
 ## DeskBuddy v3.0 local release review — 2026-12-15
 
 Branch `feature/v3.0-intelligent-assistant` started from a clean checkout of remotely verified `049f45cc875980c780662586e7e5d327aa3b15c9`. Both the original run and release verification used Python 3.11.9, disposable SQLite databases, a loopback PostgreSQL 17.4 cluster, simulated agents and mocked inference.
