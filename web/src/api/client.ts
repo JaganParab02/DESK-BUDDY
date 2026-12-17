@@ -13,6 +13,7 @@ type Payload<O> = O extends { requestBody: { content: infer C } }
     : { body: URLSearchParams }
   : { body?: never };
 type Options = {
+  timeoutMs?: number;
   signal?: AbortSignal;
   query?: Record<string, string | number>;
   params?: Record<string, string>;
@@ -113,7 +114,7 @@ export class Client {
     }
     const signal = AbortSignal.any([
       scope.signal,
-      AbortSignal.timeout(12000),
+      AbortSignal.timeout(options.timeoutMs ?? 12000),
       ...(options.signal ? [options.signal] : []),
     ]);
     const response = await this.transport(url, {

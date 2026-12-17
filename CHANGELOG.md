@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.2 complete web application — local review
+
+- Add the dashboard, session-only conversation manager, reviewed plans, device setup and credential controls, workflow views, memory management, schedule agenda, reminder inbox and account preferences.
+- Add authenticated provider configuration and inbox reads, workflow planning-phase filtering and cancellation availability.
+- Add browser coverage with a disposable backend, synthetic provider responses and a simulated device. No new dependencies or database migrations.
+
 ## v4.1 frontend foundation
 
 - Add a responsive web workspace with sign-in, policy-aware registration, account-wide sign-out, session expiry and backend readiness.

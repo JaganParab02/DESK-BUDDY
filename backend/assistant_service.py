@@ -1,5 +1,6 @@
 """Conversation turns return text or proposals. Only explicit command submissions execute."""
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -20,6 +21,21 @@ from schemas import DeviceId, StrictModel, WorkflowPlan
 from models import Device
 
 router = APIRouter(prefix="/assistant", tags=["Assistant"])
+
+
+class AssistantStatus(StrictModel):
+    provider: str
+    configured: bool
+
+
+@router.get("/status", response_model=AssistantStatus)
+def assistant_status(user=Owner):
+    from ai.llm_manager import LLMManager, PROVIDERS
+    provider = LLMManager().primary_name
+    if provider not in PROVIDERS:
+        return AssistantStatus(provider="unknown", configured=False)
+    return AssistantStatus(provider=provider, configured=provider == "ollama" or
+                           bool(os.getenv(f"{provider.upper()}_API_KEY")))
 
 
 class Turn(StrictModel):

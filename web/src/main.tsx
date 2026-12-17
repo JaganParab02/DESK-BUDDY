@@ -45,6 +45,12 @@ import {
   Status,
 } from "./ui";
 import "./style.css";
+import "./workspace/workspace.css";
+import { Dashboard } from "./workspace/Dashboard";
+import { Assistant } from "./workspace/Assistant";
+import { Devices, Workflows } from "./workspace/Operations";
+import { Memory, SettingsPage } from "./workspace/Memory";
+import { Schedules } from "./workspace/Schedules";
 
 const areas = [
   ["Home", House],
@@ -376,13 +382,13 @@ function Shell({
               <div className="hero">
                 <div>
                   <h2>Welcome, {session.account.username}.</h2>
-                  <p>
-                    You’re signed in to DeskBuddy. View your backend connection
-                    and session details below.
-                  </p>
+                  <Link className="assistant-link" to="/assistant">
+                    Talk to your assistant <ArrowRight size={17} />
+                  </Link>
                 </div>
                 <Signal />
               </div>
+              <Dashboard client={client} />
               <h2 className="section-title">Workspace status</h2>
               <div className="cards">
                 <Card>
@@ -429,14 +435,32 @@ function Shell({
                 </Card>
               </div>
             </>
-          ) : (
+          ) : area === "Devices" ? (
+            <Devices client={client} />
+          ) : area === "Workflows" ? (
+            <Workflows client={client} />
+          ) : area === "Schedules" ? (
+            <Schedules client={client} />
+          ) : area === "Settings" ? (
+            <SettingsPage
+              client={client}
+              name={session.account.username}
+              theme={theme}
+              change={change}
+            />
+          ) : area === "Memory" ? (
+            <Memory client={client} />
+          ) : area === "Notifications" ? (
             <Empty title={area + " is planned"}>
               {area === "Notifications"
                 ? "Notification delivery is scheduled for v4.3."
                 : "This workspace page is scheduled for v4.2."}{" "}
               <Link to="/">Return home</Link>
             </Empty>
-          )}
+          ) : null}
+          <div hidden={area !== "Assistant"}>
+            <Assistant client={client} active={area === "Assistant"} />
+          </div>
         </main>
       </div>
       {drawer && (

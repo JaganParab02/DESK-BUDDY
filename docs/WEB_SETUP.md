@@ -53,7 +53,24 @@ Alternatively, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium or 
 | `scripts/test_backend.py` | Disposable local backend |
 | `src/api/client.test.ts`, `tests/shell.spec.ts` | Unit and browser integration coverage |
 
-The home screen displays live account and readiness data. Other workspace destinations show their planned milestones. Live desktop, production hosting and native applications are outside this checkpoint.
+## Review the v4.2 journeys
+
+For a review with deterministic inference, append `--mock-provider` to the disposable API command above. The browser suite always selects that mode. A standalone provider-free review can cover enrollment, device presence, schedules, preferences and memory with the agent offline.
+
+1. Sign in and inspect the dashboard. Follow **Talk to your assistant**. Create independent conversations, rename one, search its transcript, and switch between threads. Reloading ends the browser session. Including recent text and sharing saved memories each require a separate per-turn selection.
+2. In **Devices**, enroll a synthetic device and close the one-time credential dialog. The page shows last-seen time and links to device-specific workflow history. The browser suite uses a simulated WebSocket device to review a status plan, confirm its submission and ask a contextual question about the signed result. Run `npm.cmd run e2e` from `web/` to exercise these steps without a live desktop.
+3. In **Memory**, enable storage, set retention, create a short label, edit it, review proposals, search and export. In **Settings**, save a language, response length, timezone or default device. Preferences follow the same consent, retention and erasure rules as other saved memories.
+4. In **Schedules**, create a future reminder in an IANA timezone. Review the backend's next occurrence, pause, resume or edit it. Due entries appear in the inbox after refreshing the agenda. Due desktop proposals have a separate submission step and require visible local approval.
+5. In **Workflows**, inspect a workflow's target, creation and finish times, ordered steps and final status. The PostgreSQL backend can identify planning and offers cancellation before plan commitment. SQLite exposes the ledger states it can establish. Notifications and live push updates belong to v4.3.
+
+Set `V42_CAPTURE=1` for the Playwright run to refresh the v4.2 screenshots. The live provider, production hosting, native applications and a real desktop agent have separate verification requirements.
+
+![Dashboard](v4.2/dashboard.png)
+![Devices](v4.2/devices.png)
+![Reviewed plan](v4.2/review.png)
+![Schedule agenda](v4.2/agenda.png)
+
+### v4.1 foundation screenshots
 
 ![DeskBuddy sign-in](v4.1/sign-in.png)
 ![Authenticated DeskBuddy home](v4.1/home.png)

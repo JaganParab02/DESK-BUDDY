@@ -92,7 +92,7 @@ test("protected routing, registration, live home, sign-out and account isolation
   await page.getByRole("button", { name: "Collapse navigation" }).click();
   await page.getByRole("link", { name: "Devices", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Devices is planned" }),
+    page.getByRole("heading", { name: "Registered devices" }),
   ).toBeVisible();
   await page.locator("summary").focus();
   await page.keyboard.press("Enter");
@@ -131,7 +131,7 @@ test("protected routing, registration, live home, sign-out and account isolation
     .getByRole("link", { name: "Memory", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Memory is planned" }),
+    page.getByRole("heading", { name: "Memory policy" }),
   ).toBeVisible();
   expect(
     await page.evaluate(

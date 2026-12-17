@@ -1,10 +1,11 @@
 """Owner-scoped views of durable history."""
 from datetime import timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
+from sqlalchemy import and_, false, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from database import SessionLocal, distributed
+from database import SessionLocal, db_now, distributed
+from coordination_models import Job
 from dependencies import get_current_user
 from models import Device, User, Workflow
 from workflow_store import WorkflowStatus, steps
@@ -22,33 +23,48 @@ def view(row, fields):
     return data
 
 
-def summary(flow):
-    return view(flow, "id device_id status continue_on_error created_at updated_at started_at finished_at error_code")
+def is_planning(db):
+    if not distributed(db.get_bind()):
+        return false()
+    assigned = select(Job.workflow_id).where(Job.workflow_id == Workflow.id, Job.phase == "claimed",
+                                            Job.session_id.is_not(None), Job.lease_until > db_now(db))
+    return and_(Workflow.status == "queued", Workflow.operation == "natural", assigned.exists())
+
+
+def summary(flow, planning, shared):
+    return {**view(flow, "id device_id status continue_on_error created_at updated_at started_at finished_at error_code"),
+            "phase": "planning" if planning else flow.status,
+            "can_cancel": shared and flow.status == "queued"}
 
 
 @router.get("")
 def history(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=100000),
             status: WorkflowStatus | None = None, device_id: str | None = Query(None, max_length=64),
-            user: User = Depends(get_current_user)):
+            user: User = Depends(get_current_user), planning_only: bool = False):
     with SessionLocal() as db:
-        query = select(Workflow).filter_by(user_id=user.id)
+        planning = is_planning(db)
+        query = select(Workflow, planning).where(Workflow.user_id == user.id)
         if device_id is not None:
             if db.scalar(select(Device.id).filter_by(user_id=user.id, device_id=device_id)) is None:
                 raise HTTPException(404, "Device not found")
-            query = query.filter_by(device_id=device_id)
+            query = query.where(Workflow.device_id == device_id)
         if status is not None:
-            query = query.filter_by(status=status)
+            query = query.where(Workflow.status == status)
+        shared = distributed(db.get_bind())
+        if planning_only:
+            query = query.where(planning)
         query = query.order_by(Workflow.created_at.desc(), Workflow.id.desc()).offset(offset).limit(limit)
-        return [summary(flow) for flow in db.scalars(query)]
+        return [summary(flow, active, shared) for flow, active in db.execute(query)]
 
 
 @router.get("/{workflow_id}")
 def detail(workflow_id: str, user: User = Depends(get_current_user)):
     with SessionLocal() as db:
-        flow = db.scalar(select(Workflow).filter_by(id=workflow_id, user_id=user.id))
-        if flow is None:
+        row = db.execute(select(Workflow, is_planning(db)).where(Workflow.id == workflow_id,
+                                                                Workflow.user_id == user.id)).one_or_none()
+        if row is None:
             raise HTTPException(404, "Workflow not found")
-        return {**summary(flow), "steps": [
+        return {**summary(*row, distributed(db.get_bind())), "steps": [
             view(step, "id sequence action status started_at finished_at error_code")
             for step in steps(db, workflow_id)
         ]}

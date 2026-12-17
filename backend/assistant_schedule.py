@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field, model_validator
 from sqlalchemy import delete, func, select, text
 
@@ -111,6 +111,24 @@ def create(body: Specification, user=Owner):
 def schedules(user=Owner):
     with owner_transaction(user) as db:
         return [describe(row) for row in db.scalars(select(Schedule).where(Schedule.user_id == user.id))]
+
+
+class InboxEntry(StrictModel):
+    schedule_id: str
+    label: str
+    due_at: datetime
+    outcome: str
+
+
+@router.get("/inbox", response_model=list[InboxEntry])
+def inbox(offset: int = Query(0, ge=0, le=100000), limit: int = Query(20, ge=1, le=100), user=Owner):
+    with owner_transaction(user) as db:
+        rows = db.execute(select(Occurrence, Schedule).join(Schedule, Schedule.id == Occurrence.schedule_id)
+                          .where(Schedule.user_id == user.id)
+                          .order_by(Occurrence.due_at.desc(), Occurrence.id.desc()).offset(offset).limit(limit))
+        return [InboxEntry(schedule_id=s.id, label=Specification.model_validate_json(s.specification).label,
+                           due_at=item.due_at.replace(tzinfo=timezone.utc), outcome=item.outcome)
+                for item, s in rows]
 
 
 @router.put("/{identity}")

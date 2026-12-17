@@ -6,6 +6,18 @@ import pytest
 from test_api_integration import api, enroll, register_login
 
 
+def test_provider_status_is_owner_authenticated_and_secret_free(api, monkeypatch):
+    headers = register_login(api, "provider_status")
+    monkeypatch.setenv("DEFAULT_PROVIDER", "openai")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert api.get("/assistant/status").status_code == 401
+    assert api.get("/assistant/status", headers=headers).json() == {"provider": "openai", "configured": False}
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-value")
+    assert api.get("/assistant/status", headers=headers).json() == {"provider": "openai", "configured": True}
+    monkeypatch.setenv("DEFAULT_PROVIDER", "private-config-label")
+    assert api.get("/assistant/status", headers=headers).json() == {"provider": "unknown", "configured": False}
+
+
 def test_memory_consent_review_isolation_and_erasure(api):
     owner = register_login(api, "memoryone")
     other = register_login(api, "memorytwo")
@@ -129,6 +141,14 @@ def test_due_proposal_consumed_once_even_if_device_offline(api):
     tick()
     item, = api.get(path+"/history",headers=owner).json()
     assert item["outcome"] == "approval_requested"
+    inbox = url + "/inbox"
+    assert api.get(inbox).status_code == 401
+    other = register_login(api, "inbox_reader")
+    assert api.get(inbox, headers=other).json() == []
+    entry, = api.get(inbox, headers=owner).json()
+    assert datetime.fromisoformat(entry.pop("due_at")) == datetime.fromisoformat(item["due_at"])
+    assert entry == {"schedule_id": row["id"], "label": body["label"], "outcome": item["outcome"]}
+    assert api.get(inbox, headers=owner, params={"offset": 1}).json() == []
     submit = path+"/occurrences/"+item["id"]+"/submit"
     assert api.post(submit,headers=owner).status_code == 409
     assert api.post(submit,headers=owner).json()["detail"] == "Proposal unavailable"

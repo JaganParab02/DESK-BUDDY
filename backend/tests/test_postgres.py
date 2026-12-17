@@ -195,6 +195,32 @@ def test_concurrent_idempotency_claim_renew_and_cancel(postgres, monkeypatch):
     assert pg_queue.claim("new").identity == second
 
 
+def test_workspace_planning_projection(postgres, monkeypatch):
+    import database
+    import pg_queue
+    import pg_sessions
+    import workflow_routes
+    from models import User
+    from schemas import NaturalLanguageRequest, WorkflowPlan
+
+    seed()
+    monkeypatch.setattr(workflow_routes, "SessionLocal", database.SessionLocal)
+    with database.SessionLocal() as db:
+        owner = db.get(User, 17)
+    payload = NaturalLanguageRequest(device_id="DEV_FIXTURE", text="synthetic request")
+    identity, _, _ = pg_queue.enqueue(owner.id, "natural", payload, "planning-review", False)
+    assert workflow_routes.detail(identity, owner)["phase"] == "queued"
+    pg_sessions.register("DEV_FIXTURE", "fixture-token", "fixture-gateway")
+    ticket = pg_queue.claim("fixture-worker")
+    assert pg_queue.preflight(ticket)
+    rows = workflow_routes.history(20, 0, None, None, owner, planning_only=True)
+    assert [(r["id"], r["phase"], r["status"], r["can_cancel"]) for r in rows] == [
+        (identity, "planning", "queued", True)]
+    pg_queue.save_plan(ticket, WorkflowPlan(steps=[{"action": "get_system_status"}]))
+    detail = workflow_routes.detail(identity, owner)
+    assert detail["phase"] == "running" and not detail["can_cancel"]
+
+
 def prepare_dispatched():
     import pg_queue
     import pg_sessions

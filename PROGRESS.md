@@ -1,5 +1,32 @@
 # DeskBuddy implementation record
 
+## DeskBuddy v4.2 complete web application — 2026-12-17
+
+The clean feature branch started at `9abdbfdc83d23ef1ce9254fc3e36bf685154cd79`, the published v4.1 commit. Its four GitHub Actions jobs passed. The local v4.1 baseline passed 86 backend tests in 82.09 seconds, 15 client tests and four browser tests. [Baseline CI](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/49865027251)
+
+| Area | Implemented locally |
+|---|---|
+| Dashboard and chat | Owner-scoped snapshots, independent session-only threads, search, titles, rename/delete, copy, bounded follow-ups and per-turn disclosure controls. |
+| Devices and workflows | Enrollment, credential rotation/revocation, four validated action forms, explicit plan review, workflow references, device and status filters, ordered steps, pagination and cancellation when supported. |
+| Memory and settings | Policy, retention, creation, review, search, editing, removal, export, appearance, account preferences and provider configuration status. |
+| Schedules | Agenda, recurrence, timezone, edit/pause/resume/delete, inbox, occurrence history and explicit submission of due desktop proposals. |
+
+The authenticated `GET /assistant/status` exposes the provider name and configuration flag. `GET /assistant/schedules/inbox` returns paginated owner-scoped occurrences. Workflow reads add `phase`, `can_cancel` and an optional planning filter. The PostgreSQL test observes a real lease through queueing, planning and recorded plan commitment. All persistence uses existing database revisions. Dependency and lockfiles required no changes.
+
+| Final local verification | Result |
+|---|---|
+| Python compilation and regression | Both Python trees and the web test helpers compiled. The combined SQLite/PostgreSQL suite passed all 88 tests in 118.08 seconds, including assistant evaluations. Zero failures or skips. |
+| PostgreSQL benchmarks | Each configuration completed 32 requests with zero errors. Both one- and two-replica configurations ran on the disposable cluster. |
+| Client and browser tests | 19 Vitest tests and five Playwright journeys passed, zero failures or skips. The final Edge run took 22.5 seconds against a disposable backend with mocked inference and a simulated WebSocket agent. |
+| Contract and build | OpenAPI regeneration reproduced the checked working-tree schema. Strict TypeScript, lint, formatting and production build passed. Rollup reported the two existing React Router client-directive warnings. |
+| Dependency and diff review | npm audit reported zero vulnerabilities. Python dependency consistency and Git whitespace checks passed. New text files were also checked for trailing whitespace. |
+
+Two test failures were resolved during verification. The inbox and history serializers represented the same UTC instant using different ISO suffixes. The regression now compares parsed timestamps while checking the other fields exactly. The browser test timed out matching the action selector by label text. Its accessibility snapshot identified the control as a combobox named Action, and the test now selects that role and name. Fault injection verified one attempted submission across a network failure. Rotation disconnected the simulated agent and revocation updated the device list.
+
+The run used `python -m compileall -q backend desktop_agent web/scripts web/tests` and, from `backend/`, `python -m pytest -q --timeout=30 --tb=short --show-capture=no tests` with dotenv disabled, a disposable PostgreSQL URL and `DESKBUDDY_BENCHMARK=1`. The browser review guide includes the frontend verification commands, mock-provider startup and four screenshots. [Reproduce the web review](docs/WEB_SETUP.md)
+
+**Release checkpoint.** Implemented and tested locally on `feature/v4.0-complete-ecosystem`. Commit, push, hosted CI and v4.3 await owner authorization. Browser coverage used headless Chromium and a mobile-width viewport. A live provider, a physical Windows agent, production deployment and native devices remain separate operational checks.
+
 ## DeskBuddy v4.1 frontend foundation — 2026-12-16
 
 The clean v4 feature branch started at `14b192127a1c6dc2c42622c9de36e6f2977e66fb`, matching local and remote main. The v3.0 baseline passed 85 tests in 102.88 seconds with both PostgreSQL benchmarks enabled. [Baseline GitHub Actions run](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/49554376608)

@@ -1,5 +1,13 @@
 # DeskBuddy architecture
 
+## v4.2 web application
+
+The authenticated shell hosts feature screens under `web/src/workspace/`. Conversation threads stay in the signed-in React tree across route changes and clear when that tree unmounts. Each thread holds its own device, signed continuation and short-lived result proof. The user can include up to six recent messages totaling 2,400 characters and can authorize relevant memory sharing independently for each turn. React renders provider responses as text. Device credentials appear in a one-time dialog. Browser storage holds the appearance preference.
+
+The dashboard loads owner-scoped snapshots on entry and explicit refresh. Reviewing a plan captures its target and steps. Submission consumes the displayed proposal and supplies a fresh idempotency key to the existing backend. The UI retains a workflow reference and the signed result projection. Direct and scheduled actions use their existing authenticated submission paths. Following a timeout, the user can inspect durable history. The client does not replay the request.
+
+Workflow history exposes the durable status plus a display phase. The PostgreSQL planning phase requires a queued natural-language workflow and a claimed job with a bound session and current lease. The cancellation endpoint independently enforces its transaction boundary. The inbox paginates due occurrences through schedules owned by the caller. Provider configuration reports an allowlisted name and configuration flag without probing the provider. Memory policy, preferences, scheduling rules and occurrence consumption use the existing v3 tables.
+
 ## v4.1 web workspace
 
 The Vite application in `web/` uses React Router for public authentication routes and the protected workspace. The browser sends OAuth form data to the existing login endpoint and verifies the returned identity through `GET /auth/me`. The server enforces registration policy, expiry and credential revocation. The access token lives in a client instance for the lifetime of the tab. Reloading requires sign-in. A session change aborts outstanding requests, drops the token and unmounts account state. The appearance preference is the only persistent browser value.

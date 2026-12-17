@@ -15,7 +15,9 @@ export default defineConfig({
   webServer: [
     {
       command:
-        '"' + (process.env.PYTHON || "python") + '" scripts/test_backend.py',
+        '"' +
+        (process.env.PYTHON || "python") +
+        '" scripts/test_backend.py --mock-provider',
       url: "http://127.0.0.1:18741/health/ready",
       reuseExistingServer: false,
     },

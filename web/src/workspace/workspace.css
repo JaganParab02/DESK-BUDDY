@@ -1,0 +1,178 @@
+.workspace-grid,
+.chat-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0;
+}
+.workspace-stack,
+.workspace-grid form,
+.workspace-stack form,
+.chat-layout form,
+dialog form,
+fieldset {
+  display: grid;
+  gap: 14px;
+}
+.workspace-stack,
+.chat-layout,
+.workspace-grid {
+  overflow-wrap: anywhere;
+}
+.workspace-stack,
+.chat-layout {
+  margin-top: 16px;
+}
+.workspace-grid .card,
+.workspace-stack .card,
+.chat-layout .card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.workspace-stack .toolbar,
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.workspace-stack form.toolbar {
+  display: flex;
+}
+.toolbar h2 {
+  margin-right: auto;
+}
+.toolbar .field {
+  flex: 1;
+  min-width: 120px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  text-align: left;
+  gap: 10px;
+  padding: 12px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  background: var(--side);
+  border-radius: 8px;
+}
+.row:hover,
+.row[aria-current="true"] {
+  background: var(--tint);
+}
+.row span,
+.row small {
+  color: var(--muted);
+}
+.item,
+.messages article {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.messages p {
+  white-space: pre-wrap;
+}
+.messages article > * {
+  margin: 4px 0;
+}
+.messages article > a,
+.messages article > button {
+  display: block;
+}
+.chat-layout {
+  grid-template-columns: minmax(180px, 0.6fr) minmax(0, 1.5fr);
+  align-items: start;
+}
+.text-button {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  min-height: 44px;
+}
+.field textarea {
+  background: var(--side);
+  color: var(--text);
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 90px;
+  resize: vertical;
+}
+fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+dialog {
+  max-height: 90dvh;
+  overflow: auto;
+}
+dialog form {
+  margin-top: 14px;
+}
+dialog dd {
+  overflow-wrap: anywhere;
+  margin: 6px 0 18px;
+}
+dt {
+  font-weight: 600;
+}
+.workspace-stack h2,
+.workspace-grid h2,
+.chat-layout h2 {
+  font-size: 1.25rem;
+}
+.content > section {
+  margin-top: 28px;
+}
+.hero a {
+  color: #d6eaff;
+}
+dialog > button:not([aria-label="Close navigation"]) {
+  position: static;
+}
+button.row {
+  width: 100%;
+}
+.workspace-stack ul,
+.workspace-grid ul {
+  padding-left: 20px;
+}
+@media (max-width: 900px) {
+  .chat-layout,
+  .workspace-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.assistant-link,
+.dashboard-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.assistant-link {
+  width: fit-content;
+  padding: 12px 0;
+  font-weight: 650;
+}
+.dashboard-title svg {
+  color: var(--accent);
+}
+.dashboard-title {
+  font-size: 1.15rem;
+}
+.content > section {
+  margin-top: 28px;
+}
+.row:disabled {
+  cursor: default;
+}

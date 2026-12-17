@@ -9,8 +9,8 @@ Review priorities with Jagan before beginning each proposed release.
 | v2.3 local review | Credential revocation, request limits, structured logs, readiness, SQLite backup and recovery, Docker and HTTPS/WSS configuration | Review local implementation, then verify the image, proxy, live provider and Windows agent in a disposable deployment before public exposure. |
 | v2.4 local review | PostgreSQL-backed queue, shared quotas, gateway routing and worker leases | Review real PostgreSQL integration and local benchmark, then rehearse the Compose stack, operational recovery and Windows agents. |
 | v3.0 local implementation | Opt-in memory, conversation continuations, reviewed plans, typed tools and durable schedules | Review the authenticated API and deterministic evaluations. Rehearse the selected provider, production migration and real-device approval before deployment. |
-| v4.1 frontend foundation | Authentication, typed API transport, responsive shell and connected home | Local review and feature-branch CI. See [implementation record](PROGRESS.md). |
-| v4.2 planned | Complete web application | Review dashboard, assistant, devices, workflows, memory, schedules and settings against real APIs. |
+| v4.1 verified on feature branch | Authentication, typed API transport, responsive shell and connected home | Commit `9abdbfd` passed [hosted CI](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/49865027251). |
+| v4.2 local review | Dashboard, conversations, devices, reviewed plans, workflows, memory, schedules and settings | Owner review and feature-branch CI. See [implementation record](PROGRESS.md). |
 | v4.3 planned | Live updates and notifications | Verify delivery, authorization and reconnect behavior. |
 | v4.4 planned | Mobile companion | Verify native builds, authentication and platform behavior. |
 | v4.5 planned | Consent-aware voice | Verify transcription, speech and user controls. |
