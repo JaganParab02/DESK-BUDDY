@@ -1,7 +1,7 @@
 """
 screenshot.py — Screenshot Capture Module
 
-Captures a full-screen screenshot using pyautogui and saves it
+Captures the primary monitor using MSS and saves a PNG
 into a 'screenshots/' folder with a timestamp-based filename.
 
 Filename format: screenshot_YYYY_MM_DD_HH_MM_SS.png
@@ -11,7 +11,8 @@ import os
 import logging
 from datetime import datetime
 
-import pyautogui
+from mss import MSS
+from mss.tools import to_png
 
 # Configure module-level logger
 logger = logging.getLogger(__name__)
@@ -59,9 +60,9 @@ def take_screenshot() -> dict:
         filename = _generate_filename()
         file_path = os.path.join(SCREENSHOT_DIR, filename)
 
-        # Capture the entire screen
-        screenshot = pyautogui.screenshot()
-        screenshot.save(file_path)
+        with MSS() as capture:
+            screenshot = capture.grab(capture.primary_monitor)
+            to_png(screenshot.rgb, screenshot.size, output=file_path)
 
         success_msg = f"Screenshot saved as {filename}"
         logger.info("Screenshot saved")

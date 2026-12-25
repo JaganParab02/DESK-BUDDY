@@ -2,6 +2,16 @@
 
 ## DeskBuddy v4.3 live updates and notifications — December 2026
 
+### Main-branch dependency audit
+
+The [first v4.3 push](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/51796048412) passed the backend dependency audit. The desktop audit failed on Pillow 13.0.0 (CVE-2026-137940), a transitive dependency of PyAutoGUI. Running the same audit against the original desktop requirements reproduced the advisory with no fixed version listed.
+
+The agent used PyAutoGUI only for screenshots. MSS now captures the primary monitor and encodes the local PNG. The existing permission prompt, action allowlist and response format are unchanged. Two new tests exercise PNG output from synthetic pixels and the display-unavailable error. CI runs both after the original dependency audits. Existing installations can rebuild their dedicated agent environment from the updated requirements to remove the old transitive packages.
+
+After the repair, the full backend and desktop requirement audits each reported zero known vulnerabilities. Both Python trees compiled. The combined SQLite and PostgreSQL suite passed all 92 tests in 104.03 seconds with a 30-second per-test timeout. Both 32-request benchmarks completed with zero errors, and both synthetic screenshot tests passed. Live screen capture remains a separate operator check.
+
+### Implementation and local review
+
 Started from clean v4.2 commit `b82466fd7be733c40f3f92b10d6fdd0134254ca7` on `feature/v4.0-complete-ecosystem`. An initial baseline run hit the 30-second test timeout. A fresh copy of that commit passed all 88 backend tests in 124.25 seconds with real PostgreSQL and both benchmark configurations enabled.
 
 The workspace now refreshes workflow state and steps, device presence, schedules, reminders and unread counts every 20 seconds while visible and online. The center retains 30 days of account activity, supports individual and bulk read updates, links to the relevant device, schedule or workflow and lets users mute future events by category. Users can enable browser alerts for the current signed-in tab. The server writes events and resource transitions atomically. A deterministic primary key suppresses duplicates across participating processes.

@@ -5,6 +5,7 @@
 - Refresh workflow steps and outcomes, device presence, schedules, reminders and unread counts when the tab is active or reconnects.
 - Add a notification center with read controls, links to related resources, category preferences and opt-in browser alerts.
 - Add assistant migration 43 for 30-day notification storage on SQLite and PostgreSQL. Older assistant-schema-30 SQLite backups remain eligible for upgrade.
+- Replace PyAutoGUI and its Pillow dependency with MSS for approved primary-monitor captures. The agent saves the same local PNG and returns the existing response format.
 
 ## v4.2 complete web application — local review
 
