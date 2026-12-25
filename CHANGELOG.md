@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.3 live updates and notifications — local review
+
+- Refresh workflow steps and outcomes, device presence, schedules, reminders and unread counts when the tab is active or reconnects.
+- Add a notification center with read controls, links to related resources, category preferences and opt-in browser alerts.
+- Add assistant migration 43 for 30-day notification storage on SQLite and PostgreSQL. Older assistant-schema-30 SQLite backups remain eligible for upgrade.
+
 ## v4.2 complete web application — local review
 
 - Add the dashboard, session-only conversation manager, reviewed plans, device setup and credential controls, workflow views, memory management, schedule agenda, reminder inbox and account preferences.

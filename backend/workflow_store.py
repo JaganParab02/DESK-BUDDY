@@ -15,6 +15,7 @@ from config import jwt_secret
 from database import SessionLocal, db_now, distributed
 from logger import event
 from models import CommandLog, Workflow, WorkflowStep
+from notification_store import emit
 
 WorkflowStatus = Literal["queued", "running", "succeeded", "failed", "denied",
                          "outcome_unknown", "interrupted", "cancelled"]
@@ -128,12 +129,14 @@ def dispatch_in(db, identity, sequence):
     return step.request_id, step.id
 
 
-def close(flow, plan, status, code, *, stamp=None):
+def close(db, flow, plan, status, code, *, stamp=None):
     stamp = stamp or now()
     for step in plan:
         if step.status == "pending":
             step.status = "skipped"
             step.finished_at = stamp
+    if status != 'cancelled':
+        emit(db, flow.user_id, 'workflow.' + status, flow.id, status)
     flow.status = status
     flow.error_code = code
     flow.finished_at = flow.updated_at = stamp
@@ -166,10 +169,10 @@ def finish_in(db, identity, sequence, request_id, result):
     record(db, step, result, code)
     flow.updated_at = step.finished_at
     if step.status in {"denied", "outcome_unknown"} or (result == "error" and not flow.continue_on_error):
-        close(flow, plan, step.status, code, stamp=step.finished_at)
+        close(db, flow, plan, step.status, code, stamp=step.finished_at)
     elif sequence == len(plan):
         failed = any(item.status == "failed" for item in plan)
-        close(flow, plan, "failed" if failed else "succeeded", "step_failed" if failed else None,
+        close(db, flow, plan, "failed" if failed else "succeeded", "step_failed" if failed else None,
               stamp=step.finished_at)
     return flow.status, step.id
 
@@ -182,7 +185,7 @@ def reconcile_one(db, flow, code):
             if step.status == "dispatching":
                 record(db, step, "unknown", code)
                 status = "outcome_unknown"
-        close(flow, plan, status, code, stamp=db_now(db))
+        close(db, flow, plan, status, code, stamp=db_now(db))
     return flow.status
 
 
@@ -190,7 +193,7 @@ def abort(identity, code):
     with writer() as db:
         flow = db.get(Workflow, identity)
         if flow.status == "queued":
-            close(flow, [], "failed", code)
+            close(db, flow, [], "failed", code)
         return reconcile_one(db, flow, code)
 
 

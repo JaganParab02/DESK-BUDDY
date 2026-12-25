@@ -14,6 +14,7 @@ import database
 from assistant_memory import Owner, owner_transaction
 from assistant_models import Memory, Occurrence, Schedule
 from models import Device, User, Workflow
+from notification_store import emit, housekeeping
 from schemas import CommandRequest, DeviceId, StrictModel
 
 router = APIRouter(prefix="/assistant/schedules", tags=["Schedules"])
@@ -188,6 +189,10 @@ def tick():
             db.execute(text("BEGIN IMMEDIATE"))
         now = database.db_now(db)
         db.execute(delete(Memory).where(Memory.expires_at <= now))
+        housekeeping(db)
+        if database.distributed(db.get_bind()):
+            from pg_sessions import expire_routes
+            expire_routes(db, now)
         due = select(Schedule).where(Schedule.state == "active", Schedule.next_at <= now)
         for row in db.scalars(due.order_by(Schedule.next_at).limit(16).with_for_update(skip_locked=True)):
             spec = Specification.model_validate_json(row.specification)
@@ -207,6 +212,7 @@ def tick():
                 if outcome == "review_workflows":
                     count = db.scalar(select(func.count()).select_from(Workflow).where(
                         Workflow.user_id == row.user_id, Workflow.status.in_(("queued", "running"))))
+                emit(db, row.user_id, 'schedule.' + outcome, row.id, row.next_at.isoformat())
                 db.add(Occurrence(schedule_id=row.id, due_at=row.next_at, outcome=outcome, pending_workflows=count))
             while row.remaining and row.next_at <= now:
                 row.remaining -= 1

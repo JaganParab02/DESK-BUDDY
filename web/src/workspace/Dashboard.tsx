@@ -17,30 +17,30 @@ import {
   policy,
   Resource,
   schedules,
-  useRead,
+  useLiveRead,
   type Flow,
 } from "./data";
 export function Dashboard({ client }: { client: Client }) {
-  const dev = useRead((s) => devices(client, s)),
-    flows = useRead(
+  const dev = useLiveRead((s) => devices(client, s)),
+    flows = useLiveRead(
       (s) =>
         client.request("get", "/workflows", {
           signal: s,
           query: { limit: 5 },
         }) as Promise<Flow[]>,
     ),
-    agenda = useRead((s) => schedules(client, s)),
-    inbox = useRead((s) =>
+    agenda = useLiveRead((s) => schedules(client, s)),
+    inbox = useLiveRead((s) =>
       client.request("get", "/assistant/schedules/inbox", {
         signal: s,
         query: { limit: 5 },
       }),
     ),
-    mem = useRead((s) => policy(client, s)),
-    notes = useRead((s) =>
+    mem = useLiveRead((s) => policy(client, s)),
+    notes = useLiveRead((s) =>
       client.request("get", "/assistant/memory", { signal: s }),
     ),
-    provider = useRead((s) =>
+    provider = useLiveRead((s) =>
       client.request("get", "/assistant/status", { signal: s }),
     );
   function refresh() {

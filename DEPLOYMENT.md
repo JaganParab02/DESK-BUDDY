@@ -2,7 +2,7 @@
 
 ## v3.0 upgrade and operations
 
-Keep a verified pre-upgrade snapshot. Stop the old API, gateways and workers before switching versions. SQLite initializes assistant schema 30 during startup. For PostgreSQL, run the existing offline `python -m pg_schema migrate` command with the migration role and configured runtime role before starting all processes on the new version. The assistant has a separate version ledger alongside SQLite core schema 23 or PostgreSQL core schema 24. Roll back using the pre-upgrade snapshot. Keep newer data separately for reconciliation.
+Keep a verified pre-upgrade snapshot. Stop the old API, gateways and workers before switching versions. SQLite applies assistant migrations 30 and 43 during startup. Migration 43 adds notification and category-preference tables. Existing resources begin producing notifications on their next relevant transition. For PostgreSQL, run the existing offline `python -m pg_schema migrate` command with the migration role and configured runtime role before starting all processes on the new version. The assistant has a separate version ledger alongside SQLite core schema 23 or PostgreSQL core schema 24. Roll back using the pre-upgrade snapshot. Keep newer data separately for reconciliation.
 
 The configured provider and model variables apply to conversation and planning. Local ranking works out of the box. To add semantic matching, set `ASSISTANT_WORD_VECTORS` to a trusted local UTF-8 JSON object mapping lower-case words to equal-length numeric vectors. Limits are 8 MB, 50,000 words and 300 dimensions. Restart after replacing the vocabulary. Secure schedule data, memory exports and backups with filesystem permissions, encrypted storage and an explicit backup expiry policy.
 

@@ -1,5 +1,15 @@
 # DeskBuddy architecture
 
+## v4.3 live updates and notifications
+
+The web client polls authenticated HTTP reads every 20 seconds while the tab is visible and online. Each resource has one active read and a retry delay capped at two minutes. Returning to the tab or going online requests a fresh snapshot. Unmounting cancels the timer and request. Desktop consent, credential handling and workflow submission stay on their existing paths.
+
+Polling reads the same durable state from any API replica. Authenticated SSE or a separate user WebSocket would require long-lived connections, cross-replica event distribution and a reconnect protocol to recover missed events. The workspace can tolerate a polling interval and already has authenticated snapshot endpoints. The device WebSocket remains dedicated to enrolled agents.
+
+Assistant migration 43 adds owner-scoped notifications and muted categories. Workflow closure, device lifecycle changes and due schedule occurrences write fixed-category events in the same transaction as the underlying change. A unique ID derived from owner, category, resource and transition collapses repeated inserts on both databases. Titles and descriptions come from a fixed server-side catalog. The feed orders by timestamp and ID, returns 20 items per page, and counts unread rows across all retained pages. Reads exclude entries at 30 days and the scheduler deletes expired rows. Changing preferences applies to future events.
+
+Browser delivery requires explicit permission in a secure context and applies to the signed-in tab. The initial snapshot establishes a baseline. Subsequent snapshots can produce one native alert for newly observed unread items, with bounded ID tracking. A busy interval can produce a summary alert. The durable center holds the complete retained history. Closing the tab ends browser delivery.
+
 ## v4.2 web application
 
 The authenticated shell hosts feature screens under `web/src/workspace/`. Conversation threads stay in the signed-in React tree across route changes and clear when that tree unmounts. Each thread holds its own device, signed continuation and short-lived result proof. The user can include up to six recent messages totaling 2,400 characters and can authorize relevant memory sharing independently for each turn. React renders provider responses as text. Device credentials appear in a one-time dialog. Browser storage holds the appearance preference.

@@ -6,7 +6,7 @@ DeskBuddy is a Python prototype for interacting with your own registered compute
 
 ## Architecture
 
-The web workspace supports sign-in, account-scoped conversations, explicit plan review, device enrollment, workflow history, memory and schedules. The dashboard reads real account data. See the [web review guide](docs/WEB_SETUP.md) for disposable startup commands, browser checks and screenshots.
+The web workspace supports sign-in, account-scoped conversations, explicit plan review, device enrollment, workflow history, memory and schedules. The dashboard, workflow steps, device presence and schedules refresh from the API while the tab is visible. The **Notifications** screen shows account activity from the last 30 days, with unread counts, category preferences and optional browser alerts. See the [web review guide](docs/WEB_SETUP.md) for disposable startup commands, browser checks and screenshots.
 
 ### v3.0 assistant API
 

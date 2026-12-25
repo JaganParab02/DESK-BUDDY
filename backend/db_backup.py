@@ -35,13 +35,16 @@ def inspect(connection):
         if not fields <= {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}:
             raise ValueError("Database is missing expected DeskBuddy columns")
     ledger = [row[0] for row in connection.execute("SELECT version FROM deskbuddy_migrations ORDER BY version")]
-    from assistant_models import ASSISTANT_TABLES
+    from assistant_models import ASSISTANT_TABLES, V30_TABLES
     tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "assistant_migrations" in tables or any(m.__tablename__ in tables for m in ASSISTANT_TABLES):
-        if "assistant_migrations" not in tables or connection.execute(
-                "SELECT version FROM assistant_migrations").fetchall() != [(30,)]:
+        versions = connection.execute("SELECT version FROM assistant_migrations ORDER BY version").fetchall() if "assistant_migrations" in tables else []
+        if versions not in ([(30,)], [(30,), (43,)]):
             raise ValueError("Unsupported assistant migration history")
-        for model in ASSISTANT_TABLES:
+        expected = V30_TABLES if versions == [(30,)] else ASSISTANT_TABLES
+        if any(m not in expected and m.__tablename__ in tables for m in ASSISTANT_TABLES):
+            raise ValueError("Unversioned assistant tables")
+        for model in expected:
             table = model.__table__
             if not {c.name for c in table.columns} <= {
                     row[1] for row in connection.execute(f"PRAGMA table_info({table.name})")}:

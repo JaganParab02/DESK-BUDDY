@@ -206,7 +206,7 @@ def complete(ticket, response, error_code=None):
         flow = db.get(Workflow, ticket.identity)
         if error_code:
             if flow.status == "queued":
-                store.close(flow, [], "failed", error_code, stamp=now)
+                store.close(db, flow, [], "failed", error_code, stamp=now)
             else:
                 store.reconcile_one(db, flow, error_code)
         response["body"]["workflow_id"] = ticket.identity
@@ -243,7 +243,7 @@ def cancel(identity, user_id):
         if job is None or flow.status != "queued":
             return False
         stamp = database.db_now(db)
-        store.close(flow, [], "cancelled", "cancelled_before_dispatch", stamp=stamp)
+        store.close(db, flow, [], "cancelled", "cancelled_before_dispatch", stamp=stamp)
         clear_job(db, job, stamp, {"code": 409, "body": {"detail": "Workflow cancelled",
                   "workflow_id": identity, "workflow_status": "cancelled"}})
         return True

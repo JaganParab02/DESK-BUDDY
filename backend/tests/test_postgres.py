@@ -101,7 +101,7 @@ def postgres(monkeypatch):
 def test_assistant_scheduler_contention_restart_and_revocation(postgres):
     import database
     from assistant_schedule import Specification, assign, tick
-    from assistant_models import Occurrence, Schedule
+    from assistant_models import Alert, Occurrence, Schedule
     from models import User
     seed()
     with database.SessionLocal.begin() as db:
@@ -121,6 +121,7 @@ def test_assistant_scheduler_contention_restart_and_revocation(postgres):
     tick()
     with database.SessionLocal.begin() as db:
         assert db.scalars(select(Occurrence.outcome)).all() == ["approval_requested"]
+        assert db.scalars(select(Alert.category)).all() == ["schedule.approval_requested"]
         db.get(User, 17).token_version = "changed"
         db.get(Schedule, identity).next_at = database.db_now(db)
     tick()
@@ -193,6 +194,41 @@ def test_concurrent_idempotency_claim_renew_and_cancel(postgres, monkeypatch):
     with pytest.raises(pg_queue.LostLease):
         pg_queue.preflight(second_owner)
     assert pg_queue.claim("new").identity == second
+
+
+def test_notification_deduplication_across_transactions(postgres):
+    import database
+    from assistant_models import Alert
+    from notification_store import emit
+    seed()
+    def produce(_):
+        with database.SessionLocal.begin() as db:
+            emit(db, 17, "workflow.succeeded", "fixture-workflow", "succeeded")
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(produce, range(8)))
+    with database.SessionLocal() as db:
+        row, = db.scalars(select(Alert)).all()
+        assert row.owner == 17 and row.category == "workflow.succeeded" and not row.seen
+
+
+def test_expired_gateway_presence_is_published_once(postgres):
+    import database
+    import pg_sessions
+    from assistant_models import Alert
+    from assistant_schedule import tick
+    from coordination_models import DeviceRoute
+    from models import Device
+
+    seed()
+    connection = pg_sessions.register("DEV_FIXTURE", "fixture-token", "test-gateway")
+    with database.SessionLocal.begin() as db:
+        db.get(DeviceRoute, connection.device_id).expires_at = database.db_now(db) - timedelta(seconds=1)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda _: tick(), range(2)))
+    pg_sessions.detach(connection)
+    with database.SessionLocal() as db:
+        assert db.scalar(select(Device.status)) == "offline"
+        assert sorted(db.scalars(select(Alert.category))) == ["device.offline", "device.online"]
 
 
 def test_workspace_planning_projection(postgres, monkeypatch):
@@ -510,6 +546,12 @@ def test_separate_processes_route_and_revoke(postgres, tmp_path):
                     break
                 time.sleep(.05)
             assert status == "outcome_unknown"
+            feed = client.get(second_api + "/notifications", headers=owner)
+            feed.raise_for_status()
+            categories = {row["category"] for row in feed.json()["items"]}
+            assert {"credential.enrolled", "device.online", "workflow.succeeded",
+                    "credential.revoked", "device.offline", "workflow.outcome_unknown"} <= categories
+            assert "private" not in feed.text
         with pytest.raises(InvalidStatus):
             with connect(address, additional_headers=agent, proxy=None):
                 pytest.fail("Revoked credential reconnected across instances")

@@ -101,6 +101,7 @@ export function flowLink(id: string) {
 export function useRead<T>(
   load: (signal: AbortSignal) => Promise<T>,
   key = "",
+  live = false,
 ) {
   const fn = useRef(load);
   fn.current = load;
@@ -114,20 +115,65 @@ export function useRead<T>(
   useEffect(() => {
     const ac = new AbortController();
     set({ key });
-    fn.current(ac.signal)
-      .then((data) => {
+    let timer: ReturnType<typeof setTimeout>;
+    let busy = false;
+    let delay = 20000;
+    function offline() {
+      clearTimeout(timer);
+      set((old) => ({
+        ...old,
+        key,
+        error: "Offline. Reconnecting when the network returns.",
+      }));
+    }
+    async function reconcile() {
+      clearTimeout(timer);
+      if (
+        busy ||
+        ac.signal.aborted ||
+        (live && (document.hidden || !navigator.onLine))
+      )
+        return;
+      busy = true;
+      try {
+        const data = await fn.current(ac.signal);
         if (!ac.signal.aborted)
           set({ key, data, stamp: new Date().toLocaleTimeString() });
-      })
-      .catch((error) => {
-        if (!ac.signal.aborted) set({ key, error: explain(error) });
-      });
-    return () => ac.abort();
-  }, [key, revision]);
+        delay = 20000;
+      } catch (e) {
+        if (!ac.signal.aborted)
+          set((old) => ({ ...old, key, error: explain(e) }));
+        delay = Math.min(delay * 2, 120000);
+      } finally {
+        busy = false;
+        if (live && !ac.signal.aborted) timer = setTimeout(reconcile, delay);
+      }
+    }
+    if (live && !navigator.onLine) offline();
+    else void reconcile();
+    if (live) {
+      document.addEventListener("visibilitychange", reconcile);
+      window.addEventListener("online", reconcile);
+      window.addEventListener("offline", offline);
+    }
+    return () => {
+      ac.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", reconcile);
+      window.removeEventListener("online", reconcile);
+      window.removeEventListener("offline", offline);
+    };
+  }, [key, revision, live]);
   return {
     ...(state.key === key ? state : {}),
     refresh: () => bump((n) => n + 1),
   };
+}
+export function useLiveRead<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  key = "",
+) {
+  return useRead(load, key, true);
 }
 export function Resource<T>({
   state,

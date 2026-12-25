@@ -7,6 +7,29 @@ from threading import Barrier
 import pytest
 
 
+def test_notification_upgrade_from_v30_is_repeatable(tmp_path):
+    from sqlalchemy import create_engine, text
+    from migrations import migrate
+    from assistant_models import Alert, MutedGroup
+    from db_backup import inspect as inspect_backup, read_only
+    path = tmp_path / "upgrade.db"
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        migrate(engine)
+        with engine.begin() as connection:
+            Alert.__table__.drop(connection)
+            MutedGroup.__table__.drop(connection)
+            connection.execute(text("DELETE FROM assistant_migrations WHERE version=43"))
+        with read_only(path) as source:
+            assert inspect_backup(source) == 23
+        migrate(engine)
+        migrate(engine)
+        with engine.connect() as connection:
+            assert connection.scalars(text("SELECT version FROM assistant_migrations ORDER BY version")).all() == [30, 43]
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
 def database_copy(tmp_path, monkeypatch):
     from sqlalchemy import create_engine, event

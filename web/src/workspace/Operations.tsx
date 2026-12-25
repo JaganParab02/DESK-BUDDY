@@ -6,7 +6,7 @@ import {
   devices,
   date,
   label,
-  useRead,
+  useLiveRead,
   Resource,
   useTask,
   CommandFields,
@@ -21,9 +21,10 @@ import {
 } from "./data";
 
 export function Devices({ client }: { client: Client }) {
-  const list = useRead((s) => devices(client, s)),
+  const list = useLiveRead((s) => devices(client, s)),
     task = useTask();
-  const [id, select] = useState(""),
+  const [deviceParams] = useSearchParams();
+  const [id, select] = useState(deviceParams.get("id") || ""),
     [secret, setSecret] = useState<S["DeviceRegisterResponse"] | null>(null),
     [command, change] = useState<Command>({ action: "get_system_status" }),
     [review, setReview] = useState(false),
@@ -241,7 +242,7 @@ export function Workflows({ client }: { client: Client }) {
     target = params.get("device") || "",
     status = params.get("status") || "",
     offset = Math.max(0, Math.min(100000, Number(params.get("offset")) || 0));
-  const list = useRead(
+  const list = useLiveRead(
     (s) =>
       client.request("get", "/workflows", {
         signal: s,
@@ -258,7 +259,7 @@ export function Workflows({ client }: { client: Client }) {
       }) as Promise<Flow[]>,
     params.toString(),
   );
-  const detail = useRead(
+  const detail = useLiveRead(
     (s) =>
       id
         ? (client.request("get", "/workflows/{workflow_id}", {

@@ -61,7 +61,7 @@ For a review with deterministic inference, append `--mock-provider` to the dispo
 2. In **Devices**, enroll a synthetic device and close the one-time credential dialog. The page shows last-seen time and links to device-specific workflow history. The browser suite uses a simulated WebSocket device to review a status plan, confirm its submission and ask a contextual question about the signed result. Run `npm.cmd run e2e` from `web/` to exercise these steps without a live desktop.
 3. In **Memory**, enable storage, set retention, create a short label, edit it, review proposals, search and export. In **Settings**, save a language, response length, timezone or default device. Preferences follow the same consent, retention and erasure rules as other saved memories.
 4. In **Schedules**, create a future reminder in an IANA timezone. Review the backend's next occurrence, pause, resume or edit it. Due entries appear in the inbox after refreshing the agenda. Due desktop proposals have a separate submission step and require visible local approval.
-5. In **Workflows**, inspect a workflow's target, creation and finish times, ordered steps and final status. The PostgreSQL backend can identify planning and offers cancellation before plan commitment. SQLite exposes the ledger states it can establish. Notifications and live push updates belong to v4.3.
+5. In **Workflows**, inspect a workflow's target, creation and finish times, ordered steps and final status. The PostgreSQL backend can identify planning and offers cancellation before plan commitment. SQLite exposes the ledger states it can establish.
 
 Set `V42_CAPTURE=1` for the Playwright run to refresh the v4.2 screenshots. The live provider, production hosting, native applications and a real desktop agent have separate verification requirements.
 
@@ -75,3 +75,14 @@ Set `V42_CAPTURE=1` for the Playwright run to refresh the v4.2 screenshots. The 
 ![DeskBuddy sign-in](v4.1/sign-in.png)
 ![Authenticated DeskBuddy home](v4.1/home.png)
 ![Navigation at mobile width](v4.1/mobile.png)
+
+## Review v4.3 live updates
+
+1. Start the disposable backend and web app as described above, sign in and enroll a synthetic device. The agent can remain offline. Open **Notifications** and find **Device enrolled** within the next refresh interval.
+2. Follow **Open related resource** to its device. Return to the center, mark the event as read and verify the unread count. Turn off the credential category and save to mute future enrollment, rotation and revocation notices.
+3. To review reconnect, keep one signed-in tab on the center. Enable the credential category. Sign into the same test account in another tab, enroll a second device, then return to the first tab. It fetches the latest unread count and list when it becomes visible.
+4. To review native alerts in a supported secure browser, choose **Enable browser alerts** and grant permission. An existing notification establishes the initial state. A subsequent event may display a browser notification while the signed-in tab is active. Denying permission leaves the center available. Closing or suspending the page pauses delivery until the next signed-in read.
+
+Run `npm.cmd run e2e` in `web/` for automated offline and permission checks. Set `V43_CAPTURE=1` to refresh the notification-center screenshot.
+
+![Notification center after reconnect](v4.3/notifications.png)

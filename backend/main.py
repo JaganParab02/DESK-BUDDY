@@ -23,6 +23,7 @@ from device_routes import router as device_router
 from logger import event
 from migrations import SCHEMA_VERSION, migrate
 from models import CommandLog, Device
+from notification_store import emit
 from protection import RequestProtection, snapshot
 from websocket_manager import manager
 from workflow_routes import router as history_router
@@ -50,6 +51,8 @@ def startup():
         for device in db.query(Device).all():
             if not device.device_token.startswith(PREFIX):
                 device.device_token = hash_device_token(device.device_token)
+            if device.status == "online":
+                emit(db, device.user_id, "device.offline", device.device_id, str(device.last_seen))
             device.status = "offline"
         db.query(CommandLog).filter(CommandLog.status == "pending").update({"status": "unknown"})
         db.commit()
@@ -104,6 +107,8 @@ if local_docs and not settings.production:
 
 app.include_router(command_router)
 if service_role() != "gateway":
+    from notifications import router as notification_router
+    app.include_router(notification_router)
     app.include_router(auth_router)
     app.include_router(device_router)
     app.include_router(history_router)

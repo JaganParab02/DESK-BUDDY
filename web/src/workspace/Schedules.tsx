@@ -13,6 +13,7 @@ import {
   receipt,
   schedules,
   useRead,
+  useLiveRead,
   useTask,
   type S,
   type Schedule,
@@ -34,13 +35,13 @@ const empty = (zone: string): S["Specification"] => ({
 });
 export function Schedules({ client }: { client: Client }) {
   const task = useTask(),
-    list = useRead((s) => schedules(client, s)),
-    dev = useRead((s) => devices(client, s)),
+    list = useLiveRead((s) => schedules(client, s)),
+    dev = useLiveRead((s) => devices(client, s)),
     prefs = useRead((s) => preferences(client, s));
   const [params, setParams] = useSearchParams(),
     id = params.get("id") || "",
     [offset, page] = useState(0);
-  const inbox = useRead(
+  const inbox = useLiveRead(
     (s) =>
       client.request("get", "/assistant/schedules/inbox", {
         signal: s,
@@ -48,7 +49,7 @@ export function Schedules({ client }: { client: Client }) {
       }),
     String(offset),
   );
-  const history = useRead(
+  const history = useLiveRead(
     (s) =>
       id
         ? (client.request("get", "/assistant/schedules/{identity}/history", {

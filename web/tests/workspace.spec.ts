@@ -174,6 +174,69 @@ test("account workspace from enrollment to reviewed action, memory and schedules
     await expect(
       page.getByRole("button", { name: /Review PC.*revoked/ }),
     ).toBeVisible();
+    await nav(page, "Notifications");
+    await page.getByRole("button", { name: "Refresh notifications" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Device revoked" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Workflow completed" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Mark all as read" }).click();
+    await expect(page.getByText("0 unread", { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      class TestNotification {
+        static permission = "granted";
+        static async requestPermission() {
+          document.body.dataset.permissionRequests = "1";
+          return "granted";
+        }
+        constructor(title: string) {
+          document.body.dataset.lastAlert = title;
+        }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: TestNotification,
+      });
+    });
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-permission-requests",
+      "1",
+    );
+    await page.getByRole("button", { name: "Enable browser alerts" }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-permission-requests",
+      "1",
+    );
+    await page.context().setOffline(true);
+    const login = await request.post("/api/auth/login", {
+      form: { username: "Workspace", password: pass },
+    });
+    const account = await login.json();
+    const enrolled = await request.post("/api/devices/register", {
+      headers: { Authorization: "Bearer " + account.access_token },
+      data: { device_name: "Reconnect fixture" },
+    });
+    expect(enrolled.status()).toBe(201);
+    await page.context().setOffline(false);
+    await expect(page.getByText("1 unread", { exact: true })).toBeVisible();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-last-alert",
+      "Device enrolled",
+    );
+    if (process.env.V43_CAPTURE) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: "../docs/v4.3/notifications.png" });
+    }
+    await page.getByLabel("credential", { exact: true }).uncheck();
+    await page
+      .getByRole("button", { name: "Save notification preferences" })
+      .click();
+    await expect(
+      page.getByText("Notification preferences saved."),
+    ).toBeVisible();
   } finally {
     agent.kill();
   }

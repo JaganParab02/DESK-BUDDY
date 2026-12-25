@@ -1,5 +1,31 @@
 # DeskBuddy implementation record
 
+## DeskBuddy v4.3 live updates and notifications — December 2026
+
+Started from clean v4.2 commit `b82466fd7be733c40f3f92b10d6fdd0134254ca7` on `feature/v4.0-complete-ecosystem`. An initial baseline run hit the 30-second test timeout. A fresh copy of that commit passed all 88 backend tests in 124.25 seconds with real PostgreSQL and both benchmark configurations enabled.
+
+The workspace now refreshes workflow state and steps, device presence, schedules, reminders and unread counts every 20 seconds while visible and online. The center retains 30 days of account activity, supports individual and bulk read updates, links to the relevant device, schedule or workflow and lets users mute future events by category. Users can enable browser alerts for the current signed-in tab. The server writes events and resource transitions atomically. A deterministic primary key suppresses duplicates across participating processes.
+
+| Change | Files or interface |
+|---|---|
+| Persistence and delivery | New `backend/notification_store.py` and `backend/notifications.py`. Producers in `workflow_store.py`, `pg_queue.py`, `pg_sessions.py`, `command_service.py`, `device_routes.py`, `assistant_schedule.py` and `main.py`. |
+| Authenticated HTTP API | `GET /notifications`, `PUT /notifications/preferences`, `POST /notifications/read-all`, `POST /notifications/{identity}/read`. |
+| Migration and recovery | `assistant_models.py` adds migration 43 after 30. `db_backup.py` accepts validated v30 and v43 histories. Core schemas remain SQLite 23 and PostgreSQL 24. |
+| Frontend | New `web/src/workspace/Notifications.tsx`. Updated the shell, dashboard, operations, schedules, shared data hook and generated API types. Dependency manifests and lockfiles match v4.2. |
+| Verification and review | Updated assistant, PostgreSQL, recovery and browser tests. Added a [notification center screenshot](docs/v4.3/notifications.png) and [local review steps](docs/WEB_SETUP.md#review-v43-live-updates). |
+
+An intermediate run recorded failures in PostgreSQL idempotency/lease handling and cross-process routing/revocation. Both passed together on December 25 in 28.78 seconds using the original 30-second per-test timeout. The previous failure trace was unavailable, so the cause of that run is unconfirmed.
+
+| Final local verification, December 25 | Result |
+|---|---|
+| Combined SQLite and PostgreSQL backend suite | 92 passed in 102.15 seconds, zero failures or skips. Includes migration, backup/restore, cross-replica delivery, lease expiry, owner isolation, deduplication and retention. |
+| PostgreSQL benchmarks | One replica per role completed 32 requests at 8.26 requests/s. Two replicas per role completed 32 at 9.35 requests/s. Both recorded zero errors. |
+| Frontend | 19 unit tests and 5 Playwright journeys passed, zero failures or skips. The Edge run took 27.6 seconds. |
+| Build and tooling | Both Python trees and web test helpers compiled. Python dependency consistency, TypeScript, lint, Prettier and production build passed. OpenAPI regeneration reproduced the generated types. npm audit reported zero vulnerabilities. |
+| Review | Reviewed the diff and new files, checked whitespace and inspected the screenshot. The disposable PostgreSQL cluster was stopped. The changes are local and await release approval. |
+
+The browser suite used headless Edge, a disposable backend, a simulated agent and a mocked browser permission/notification API. It observed an account event created while the browser was offline and verified that reconnect updated both the unread count and the browser alert. Operating-system notification rendering, production migration and live-device checks remain pending. v4.4 covers the mobile companion and requires a separate approval.
+
 ## DeskBuddy v4.2 complete web application — 2026-12-17
 
 The clean feature branch started at `9abdbfdc83d23ef1ce9254fc3e36bf685154cd79`, the published v4.1 commit. Its four GitHub Actions jobs passed. The local v4.1 baseline passed 86 backend tests in 82.09 seconds, 15 client tests and four browser tests. [Baseline CI](https://github.com/JaganParab02/DESK-BUDDY/actions/runs/49865027251)

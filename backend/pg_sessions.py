@@ -10,6 +10,7 @@ from config import settings
 from coordination_models import DeviceRoute
 from device_credentials import verify_device_token
 from models import Device
+from notification_store import emit
 
 LEASE = timedelta(seconds=8)
 
@@ -49,7 +50,10 @@ def register(device_id, token, instance):
         if route is None:
             route = DeviceRoute(device_id=device_id, generation=0)
             db.add(route)
+        if device.status == 'online':
+            emit(db, device.user_id, 'device.offline', device_id, route.generation)
         route.generation += 1
+        emit(db, device.user_id, 'device.online', device_id, route.generation)
         route.session_id = uuid4().hex
         route.instance_id = instance
         route.session_expires_at = now + timedelta(seconds=settings.socket_lifetime)
@@ -66,6 +70,19 @@ def invalidate(db, device_id):
         route.instance_id = route.session_id = route.expires_at = route.session_expires_at = None
 
 
+def expire_routes(db, now):
+    expired = (select(Device).join(DeviceRoute, Device.device_id == DeviceRoute.device_id)
+               .where(Device.status == "online", DeviceRoute.expires_at <= now)
+               .limit(32).with_for_update(of=Device, skip_locked=True))
+    for device in db.scalars(expired):
+        # A gateway can renew the route while this worker acquires the device lock.
+        route = db.get(DeviceRoute, device.device_id, with_for_update=True)
+        if route is not None and route.expires_at and route.expires_at <= now:
+            emit(db, device.user_id, "device.offline", device.device_id, route.generation)
+            device.status = "offline"
+            invalidate(db, device.device_id)
+
+
 def detach(connection):
     with database.SessionLocal.begin() as db:
         device = lock_device(db, connection.device_id)
@@ -73,6 +90,7 @@ def detach(connection):
             return
         route = db.get(DeviceRoute, connection.device_id)
         if matches(route, connection.session, connection.generation):
+            emit(db, device.user_id, 'device.offline', connection.device_id, route.generation)
             invalidate(db, connection.device_id)
             device.status = "offline"
             device.last_seen = database.db_now(db)

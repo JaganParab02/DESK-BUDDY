@@ -46,6 +46,10 @@ import {
 } from "./ui";
 import "./style.css";
 import "./workspace/workspace.css";
+import {
+  useNotifications,
+  NotificationCenter,
+} from "./workspace/Notifications";
 import { Dashboard } from "./workspace/Dashboard";
 import { Assistant } from "./workspace/Assistant";
 import { Devices, Workflows } from "./workspace/Operations";
@@ -248,6 +252,7 @@ function Shell({
 }) {
   const location = useLocation(),
     area = areas.find(([n]) => pathFor(n) === location.pathname)?.[0];
+  const notifications = useNotifications(client);
   const [collapsed, fold] = useState(false),
     [drawer, openDrawer] = useState(false),
     [confirm, setConfirm] = useState(false),
@@ -317,7 +322,12 @@ function Shell({
             onClick={() => openDrawer(false)}
           >
             <Icon size={19} />
-            <span>{name}</span>
+            <span>
+              {name}
+              {name === "Notifications" &&
+                !!notifications.feed.data?.unread &&
+                " (" + notifications.feed.data.unread + ")"}
+            </span>
           </NavLink>
         ))}
       </nav>
@@ -451,12 +461,7 @@ function Shell({
           ) : area === "Memory" ? (
             <Memory client={client} />
           ) : area === "Notifications" ? (
-            <Empty title={area + " is planned"}>
-              {area === "Notifications"
-                ? "Notification delivery is scheduled for v4.3."
-                : "This workspace page is scheduled for v4.2."}{" "}
-              <Link to="/">Return home</Link>
-            </Empty>
+            <NotificationCenter client={client} state={notifications} />
           ) : null}
           <div hidden={area !== "Assistant"}>
             <Assistant client={client} active={area === "Assistant"} />

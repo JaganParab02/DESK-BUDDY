@@ -6,6 +6,33 @@ import pytest
 from test_api_integration import api, enroll, register_login
 
 
+def test_notification_center_isolation_preferences_and_retention(api):
+    import database
+    from assistant_models import Alert
+    from notification_store import housekeeping
+    owner, device, _ = enroll(api, "alertowner")
+    other = register_login(api, "alertother")
+    url = "/notifications"
+    assert api.get(url).status_code == 401
+    first, = api.get(url, headers=owner).json()["items"]
+    assert first["category"] == "credential.enrolled" and first["resource"] == device
+    assert api.get(url, headers=other).json()["unread"] == 0
+    path = url + "/" + first["id"] + "/read"
+    assert api.post(path, headers=other).status_code == 404
+    assert api.post(path, headers=owner).is_success
+    assert api.get(url, headers=owner).json()["unread"] == 0
+    assert api.put(url+"/preferences", headers=owner, json={"muted":["credential"]}).is_success
+    rotated = api.post(f"/devices/{device}/rotate", headers=owner).json()
+    feed = api.get(url, headers=owner).json()
+    assert len(feed["items"]) == 1 and rotated["device_token"] not in str(feed)
+    with database.SessionLocal.begin() as db:
+        db.get(Alert, first["id"]).created_at = database.db_now(db) - timedelta(days=31)
+    assert api.get(url, headers=owner).json()["items"] == []
+    with database.SessionLocal.begin() as db:
+        housekeeping(db)
+        assert db.get(Alert, first["id"]) is None
+
+
 def test_provider_status_is_owner_authenticated_and_secret_free(api, monkeypatch):
     headers = register_login(api, "provider_status")
     monkeypatch.setenv("DEFAULT_PROVIDER", "openai")

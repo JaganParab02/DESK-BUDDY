@@ -12,6 +12,7 @@ from database import db_now, distributed, get_db, SessionLocal
 from coordination_models import DeviceRoute
 from pg_sessions import invalidate
 from models import User, Device
+from notification_store import emit
 from schemas import DeviceRegisterRequest, DeviceRegisterResponse
 from dependencies import get_current_user
 from device_credentials import create_device_token, hash_device_token
@@ -27,6 +28,8 @@ def register_device(payload: DeviceRegisterRequest, db: Session = Depends(get_db
     db.add(Device(user_id=current_user.id, device_name=payload.device_name,
                   device_id=device_id, device_token=hash_device_token(token)))
     try:
+        db.flush()
+        emit(db, current_user.id, "credential.enrolled", device_id, device_id)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -72,6 +75,10 @@ def change_credential(device_id, user_id, revoke):
             if revoke:
                 return None
             raise HTTPException(409, "Device revoked")
+        transition = uuid.uuid4().hex
+        emit(db, user_id, "credential.revoked" if revoke else "credential.rotated", device_id, transition)
+        if device.status == "online":
+            emit(db, user_id, "device.offline", device_id, transition)
         revoked_at = datetime.now(timezone.utc).replace(tzinfo=None) if revoke else None
         db.execute(update(Device).where(Device.id == device.id).values(
             device_token=hash_device_token(token), status="offline", revoked_at=revoked_at))
